@@ -1,0 +1,21 @@
+# LiteLLM proxy routes (all free options). "triage-model" tries Groq, then Gemini, then local Ollama.
+model_list:
+  - model_name: triage-model
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+  - model_name: triage-model-gemini
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+  - model_name: triage-model-local
+    litellm_params:
+      model: ollama_chat/qwen2.5:7b
+      api_base: http://host.docker.internal:11434
+
+router_settings:
+  fallbacks:
+    - triage-model: [triage-model-gemini, triage-model-local]
+
+litellm_settings:
+  drop_params: true

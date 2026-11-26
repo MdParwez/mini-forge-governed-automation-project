@@ -24,7 +24,8 @@ def main(argv=None) -> int:
     from miniforge.config import get_settings
     from miniforge.vault import Vault
 
-    c = Console(width=max(Console().width, 120))
+    from miniforge.console import make_console
+    c = make_console()
     vault = Vault()
     corrs = [args.correlation_id] if args.correlation_id else vault.correlations_for_document(args.document)
     if not corrs:

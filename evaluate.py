@@ -216,7 +216,8 @@ def print_report(rep: dict) -> None:
     from rich.console import Console
     from rich.panel import Panel
     from rich.table import Table
-    c = Console(width=max(Console().width, 150))
+    from miniforge.console import make_console
+    c = make_console()
     pct = lambda x: f"{x * 100:.0f}%"  # noqa: E731
     mark = lambda b: "[green]OK[/]" if b else "[red]X[/]"  # noqa: E731
 

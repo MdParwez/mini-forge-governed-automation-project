@@ -48,7 +48,8 @@ def main(argv=None) -> int:
     from miniforge.config import display_path, get_settings
     from miniforge.pipeline import Runner
 
-    console = Console(width=max(Console().width, 150))
+    from miniforge.console import make_console
+    console = make_console()
     s = get_settings()
     src = Path(args.input)
     files = sorted(src.glob("*.txt")) if src.is_dir() else [src]
@@ -90,7 +91,7 @@ def main(argv=None) -> int:
 
     results = []
     t0 = time.perf_counter()
-    with console.status("[cyan]processing...") as status:
+    with console.status("[cyan]processing...", spinner="line") as status:
         for f in files:
             status.update(f"[cyan]processing {f.name} ...")
             r = runner.process(f)

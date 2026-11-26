@@ -37,7 +37,8 @@ def main() -> int:
     from miniforge.tools import RunContext, ToolExecutor
     from miniforge.vault import Vault
 
-    console = Console(width=max(Console().width, 150))
+    from miniforge.console import make_console
+    console = make_console()
     agent = load_agent("denial_triage")
     vault, sops, policy = Vault(), SopIndex(), get_policy_engine()
     outbox = get_settings().outbox_dir
