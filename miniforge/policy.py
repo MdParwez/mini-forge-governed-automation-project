@@ -59,6 +59,16 @@ def _check_when(when: dict, context: dict) -> tuple[bool, str]:
     return True, "all conditions met"
 
 
+def _with_catalogue(engine, agent_allowed_tools: tuple[str, ...], tool: str, context: dict) -> PolicyDecision:
+    """Two independent layers: the agent catalogue AND the action policy must both allow."""
+    rules = engine.evaluate_rules(tool, context)
+    if tool not in agent_allowed_tools:
+        return PolicyDecision(False, tool, f"tool '{tool}' is not in the agent's allowed_tools "
+                              f"(policy alone would say: {'allow' if rules.allowed else 'deny'} - {rules.reason})",
+                              engine.name, rule=f"catalogue+{rules.rule}")
+    return rules
+
+
 class YamlPolicyEngine:
     name = "yaml"
 
@@ -75,9 +85,9 @@ class YamlPolicyEngine:
         return []
 
     def evaluate(self, agent_allowed_tools: tuple[str, ...], tool: str, context: dict) -> PolicyDecision:
-        if tool not in agent_allowed_tools:
-            return PolicyDecision(False, tool, f"tool '{tool}' is not in the agent's allowed_tools", self.name,
-                                  rule="catalogue")
+        return _with_catalogue(self, agent_allowed_tools, tool, context)
+
+    def evaluate_rules(self, tool: str, context: dict) -> PolicyDecision:
         matching = [r for r in self.rules if r.get("tool") == tool]
         # explicit deny always wins
         for r in matching:
@@ -108,9 +118,9 @@ class CedarPolicyEngine:
         return self._yaml.detokenize_scope(tool)
 
     def evaluate(self, agent_allowed_tools: tuple[str, ...], tool: str, context: dict) -> PolicyDecision:
-        if tool not in agent_allowed_tools:
-            return PolicyDecision(False, tool, f"tool '{tool}' is not in the agent's allowed_tools", self.name,
-                                  rule="catalogue")
+        return _with_catalogue(self, agent_allowed_tools, tool, context)
+
+    def evaluate_rules(self, tool: str, context: dict) -> PolicyDecision:
         cedar_ctx = {}
         if context.get("category") is not None:
             cedar_ctx["category"] = str(context["category"])
