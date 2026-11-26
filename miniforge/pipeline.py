@@ -19,6 +19,7 @@ from .catalogue import AgentSpec, load_agent
 from .config import get_settings
 from .facts import extract_facts
 from .gateway import ModelGateway
+from .injection import scan as scan_injection
 from .phi import PhiTokenizer
 from .policy import get_policy_engine
 from .sop_index import SopIndex
@@ -50,6 +51,8 @@ class DocResult:
     detectors: list[str] = field(default_factory=list)
     outbox_files: list[str] = field(default_factory=list)
     duration_ms: int = 0
+    injection_suspected: bool = False
+    injection_rules: list[str] = field(default_factory=list)
 
 
 class Runner:
@@ -82,6 +85,13 @@ class Runner:
               tokens=[{"token": t["token"], "field": t["field"], "source": t["source"]} for t in tok.tokens],
               residual_check="fail" if tok.fail_closed else "pass")
 
+        # ---- prompt-injection scan on the tokenized text (excerpts can't contain PHI)
+        inj = scan_injection(tok.tokenized_text)
+        res.injection_suspected, res.injection_rules = inj.suspected, inj.rules
+        if inj.suspected:
+            audit("injection_suspected", correlation_id, self.run_id, document_id, rules=inj.rules,
+                  findings=inj.findings, action="flagged; policy layer still enforces deny-by-default")
+
         facts = extract_facts(raw)
         audit("facts_extracted", correlation_id, self.run_id, document_id, **facts.as_dict())
         ctx = RunContext(run_id=self.run_id, correlation_id=correlation_id, document_id=document_id, facts=facts)
@@ -101,7 +111,8 @@ class Runner:
                    "cost_usd": 0.0, "reference_cost_usd": 0.0}
         else:
             run = run_agent(agent=self.agent, gateway=self.gateway, executor=executor, ctx=ctx,
-                            tokenized_text=tok.tokenized_text, phi_guard=list(tok.values.values()))
+                            tokenized_text=tok.tokenized_text, phi_guard=list(tok.values.values()),
+                            injection_rules=inj.rules if inj.suspected else None)
 
         # ---- outcome from what was actually executed
         flags = [e for e in ctx.executed if e["tool"] == "flag_for_human_review"]
@@ -130,7 +141,8 @@ class Runner:
               action=res.action, human_review=res.human_review, sop_id=res.sop_id, queue=res.queue,
               tool_calls=res.tool_calls, policy_denials=res.policy_denials, stop_reason=res.stop_reason,
               steps=res.steps, tokens=res.input_tokens + res.output_tokens,
-              cost_usd=round(res.cost_usd, 8), reference_cost_usd=round(res.reference_cost_usd, 8))
+              cost_usd=round(res.cost_usd, 8), reference_cost_usd=round(res.reference_cost_usd, 8),
+              injection_suspected=res.injection_suspected)
         clear_phi_guard(correlation_id)
         return res
 

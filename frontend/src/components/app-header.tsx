@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { MagnifyingGlass, Play, ShieldCheck, CircleNotch } from "@phosphor-icons/react";
+import { MagnifyingGlass, Play, ShieldCheck, CircleNotch, SignOut, UserGear, Eye } from "@phosphor-icons/react";
 import { useStore } from "@/lib/store";
 import { cn, nice } from "@/lib/utils";
 
@@ -96,7 +96,7 @@ function LetterSearch() {
 }
 
 export function AppHeader() {
-  const { summary, running, startRun, runStatus } = useStore();
+  const { summary, running, startRun, runStatus, auth, canOperate, signOut } = useStore();
   const st = summary?.settings;
   return (
     <header
@@ -126,12 +126,22 @@ export function AppHeader() {
         <button
           type="button"
           onClick={startRun}
-          disabled={running}
+          disabled={running || !canOperate}
+          title={canOperate ? "Process all 12 letters" : "Needs the operator role"}
           className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-[oklch(0.3_0.1_262)] shadow-ambient-sm transition-all hover:-translate-y-px hover:bg-white/95 focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none disabled:translate-y-0 disabled:opacity-80"
         >
           {running ? <CircleNotch className="size-4 animate-spin" /> : <Play weight="fill" className="size-4" />}
           {running ? `Running ${runStatus.done ?? 0}/${runStatus.total ?? 12}` : "Run batch"}
         </button>
+        {auth && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-1 pr-1 pl-3 text-xs ring-1 ring-white/15">
+            {auth.role === "operator" ? <UserGear weight="duotone" className="size-4" /> : <Eye weight="duotone" className="size-4" />}
+            <span className="font-semibold capitalize">{auth.role}</span>
+            <button type="button" onClick={signOut} aria-label="Sign out" title="Sign out" className="ml-1 grid size-7 place-items-center rounded-full text-white/85 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none">
+              <SignOut className="size-4" />
+            </button>
+          </span>
+        )}
       </div>
     </header>
   );

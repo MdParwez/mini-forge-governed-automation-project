@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CaretRight, CheckCircle, Envelope, Funnel, MagnifyingGlass, Tray, UserFocus, WarningCircle, type Icon } from "@phosphor-icons/react";
+import { CaretRight, CheckCircle, Siren, Envelope, Funnel, MagnifyingGlass, Tray, UserFocus, WarningCircle, type Icon } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToolChip } from "@/components/ui/badge";
@@ -102,7 +102,7 @@ export default function Letters() {
                   <Td className="text-muted-foreground">{nice(r.action)}</Td>
                   <Td><OutcomeBadge r={r} /></Td>
                   <Td className="font-mono text-xs">{r.sop_id ?? "–"}</Td>
-                  <Td><div className="flex flex-wrap gap-1">{r.tool_calls.map((t, i) => <ToolChip key={i} name={t} />)}{r.policy_denials > 0 && <Badge tone="red">{r.policy_denials} denied</Badge>}</div></Td>
+                  <Td><div className="flex flex-wrap gap-1">{r.tool_calls.map((t, i) => <ToolChip key={i} name={t} />)}{r.policy_denials > 0 && <Badge tone="red">{r.policy_denials} denied</Badge>}{r.injection_suspected && <Badge tone="amber" title={`Prompt injection suspected: ${(r.injection_rules ?? []).join(", ")}`}><Siren weight="fill" /> Injection</Badge>}</div></Td>
                   <Td className="text-right tabular-nums">{r.steps}</Td>
                   <Td className="text-right tabular-nums">{num(r.input_tokens + r.output_tokens)}</Td>
                   <Td className="text-right tabular-nums text-muted-foreground">{money(r.cost_usd, 4)}</Td>

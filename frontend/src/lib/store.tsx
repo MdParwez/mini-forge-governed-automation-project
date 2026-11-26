@@ -1,8 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { api, type RunStatus, type Summary, type Upload } from "./api";
+import { api, getToken, setToken, type RunStatus, type Summary, type Upload, type WhoAmI } from "./api";
 
 type Store = {
+  auth: WhoAmI | null;
+  authChecked: boolean;
+  canOperate: boolean;
+  signIn: (token: string) => Promise<boolean>;
+  signOut: () => void;
   summary: Summary | null;
   loadError: string | null;
   reload: () => Promise<void>;
@@ -15,8 +20,10 @@ type Store = {
 
 const Ctx = createContext<Store | null>(null);
 
-/** Latest run + evaluation, background batch status and uploads, shared by every page. */
+/** Who is signed in, the latest run + evaluation, background batch status and uploads – shared by every page. */
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const [auth, setAuth] = useState<WhoAmI | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [runStatus, setRunStatus] = useState<RunStatus>({ state: "idle" });
@@ -47,6 +54,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (s.state === "running" || s.state === "starting") timer.current = window.setTimeout(poll, 1500);
   }, [reload]);
 
+  const refreshUploads = useCallback(async () => {
+    const u = await api<Upload[]>("/api/uploads").catch(() => [] as Upload[]);
+    setUploads(u);
+    if (u.some((x) => x.status === "queued" || x.status === "processing")) window.setTimeout(refreshUploads, 1500);
+  }, []);
+
   const startRun = useCallback(async () => {
     try {
       await api("/api/run", { method: "POST" });
@@ -59,21 +72,69 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [poll]);
 
-  const refreshUploads = useCallback(async () => {
-    const u = await api<Upload[]>("/api/uploads").catch(() => [] as Upload[]);
-    setUploads(u);
-    if (u.some((x) => x.status === "queued" || x.status === "processing")) window.setTimeout(refreshUploads, 1500);
+  const checkAuth = useCallback(async () => {
+    if (!getToken()) {
+      setAuth(null);
+      setAuthChecked(true);
+      return false;
+    }
+    try {
+      setAuth(await api<WhoAmI>("/api/whoami"));
+      return true;
+    } catch {
+      setToken(null);
+      setAuth(null);
+      return false;
+    } finally {
+      setAuthChecked(true);
+    }
   }, []);
 
+  const signIn = useCallback(
+    async (token: string) => {
+      setToken(token.trim());
+      const ok = await checkAuth();
+      if (!ok) toast.error("That access token was not accepted");
+      return ok;
+    },
+    [checkAuth],
+  );
+
+  const signOut = useCallback(() => {
+    setToken(null);
+    setAuth(null);
+    setSummary(null);
+    setUploads([]);
+    window.clearTimeout(timer.current);
+  }, []);
+
+  // first load + react to any 401 (token removed or rotated on the server)
   useEffect(() => {
+    checkAuth();
+    const onExpired = () => {
+      setToken(null);
+      setAuth(null);
+    };
+    window.addEventListener("mf:signin-required", onExpired);
+    return () => window.removeEventListener("mf:signin-required", onExpired);
+  }, [checkAuth]);
+
+  useEffect(() => {
+    if (!auth) return;
     reload();
     poll();
     refreshUploads();
     return () => window.clearTimeout(timer.current);
-  }, [reload, poll, refreshUploads]);
+  }, [auth, reload, poll, refreshUploads]);
 
   const running = runStatus.state === "running" || runStatus.state === "starting";
-  return <Ctx.Provider value={{ summary, loadError, reload, runStatus, running, startRun, uploads, refreshUploads }}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider
+      value={{ auth, authChecked, canOperate: !!auth?.can_operate, signIn, signOut, summary, loadError, reload, runStatus, running, startRun, uploads, refreshUploads }}
+    >
+      {children}
+    </Ctx.Provider>
+  );
 }
 
 export function useStore() {

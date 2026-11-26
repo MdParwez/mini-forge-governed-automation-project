@@ -36,7 +36,7 @@ const SAMPLES = [
 ];
 
 export default function Playground() {
-  const { uploads, refreshUploads } = useStore();
+  const { uploads, refreshUploads, canOperate } = useStore();
   const nav = useNavigate();
   const [sel, setSel] = useState<string | null>(SAMPLES[0].id);
   const [text, setText] = useState(SAMPLES[0].text);
@@ -138,7 +138,7 @@ export default function Playground() {
                 <span className="text-muted-foreground">Name</span>
                 <input value={name} onChange={(e) => setName(e.target.value)} className="h-9 w-52 rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               </label>
-              <Button onClick={send} disabled={busy || !text.trim()} className="ml-auto">
+              <Button onClick={send} disabled={busy || !text.trim() || !canOperate} title={canOperate ? undefined : "Needs the operator role"} className="ml-auto">
                 {busy ? <CircleNotch className="animate-spin" /> : <PaperPlaneTilt weight="fill" />} 3 · Send through the pipeline
               </Button>
             </div>

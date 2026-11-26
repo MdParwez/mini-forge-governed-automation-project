@@ -23,6 +23,8 @@ export type DocResult = {
   detectors: string[];
   outbox_files: string[];
   duration_ms: number;
+  injection_suspected?: boolean;
+  injection_rules?: string[];
 };
 
 export type Run = {
@@ -129,8 +131,32 @@ export type Config = {
 export type RedTeam = { blocked: number; total: number; checks: { attack: string; expected: string; blocked: boolean; detail: string }[] };
 export type Revoke = { deleted: number; resolvable_before: number; tokens: { token: string; field: string; resolves: boolean }[]; downstream_outbox_items: string[] };
 
-export async function api<T>(path: string, opts?: RequestInit): Promise<T> {
-  const r = await fetch(path, opts);
+// ---------------------------------------------------------------- auth
+// The access token lives in sessionStorage (cleared when the tab closes) and is sent as a bearer token.
+const KEY = "mf-token";
+export const getToken = () => {
+  try {
+    return sessionStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+};
+export const setToken = (t: string | null) => {
+  try {
+    t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY);
+  } catch {
+    /* storage blocked: the user signs in again next load */
+  }
+};
+export type WhoAmI = { role: "viewer" | "operator"; can_operate: boolean; settings: Settings };
+export type ChainStatus = { ok: boolean; entries: number; head_hash: string; broken_at_line: number | null; reason: string | null };
+
+export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(opts.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const r = await fetch(path, { ...opts, headers });
+  if (r.status === 401) window.dispatchEvent(new Event("mf:signin-required"));
   if (!r.ok) {
     let msg = await r.text();
     try {

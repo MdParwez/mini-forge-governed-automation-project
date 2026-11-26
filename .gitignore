@@ -9,4 +9,5 @@ outbox/
 logs/
 results/
 reports/
-.claude/
+.claude/*
+!.claude/skills/

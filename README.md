@@ -27,7 +27,7 @@ python evaluate.py                    # accuracy, PHI leak scan, policy denials,
 | **Total LLM cost of one full run** | **$0.00** (free tier); $0.0061 at Claude Haiku 5.5 list price | $0.00; $0.0050 at list price |
 | Wall-clock for 12 letters | 149 s (free-tier rate limits) | 3 s |
 
-Also: 63 unit tests pass, and `python redteam.py` blocks 10 / 10 attacks.
+Also: 72 unit tests pass, `python redteam.py` blocks 13 / 13 attacks, and the audit log is a verified HMAC hash chain ([beyond the brief](#beyond-the-brief-security-hardening)).
 
 > **About the two columns.** The mock is a rule-based stand-in for an LLM. It receives exactly the same
 > tokenized messages through the same gateway and acts only through the same policy-checked tools, so
@@ -36,6 +36,9 @@ Also: 63 unit tests pass, and `python redteam.py` blocks 10 / 10 attacks.
 > while two batches shared the free tier, some calls hit Groq's `429 Too Many Requests`. Each of those
 > letters was **safely sent to human review** (never routed wrongly, 0 leaks), which is the fail-safe
 > working as designed. The client now waits and retries on rate limits, and the clean run above had none.
+> The **final run of the day** (after many full runs on the same free key) scored 11/12: Groq kept returning 429
+> on DOC-012 through all 8 retries (~9 min), so that letter went to human review – again 0 leaks, nothing routed wrongly.
+> Two clean runs on separate keys scored 12/12.
 
 **See it in a browser:** `uvicorn api:app --port 8765`, then open **http://localhost:8765** for the React
 dashboard ([section 6](#dashboard-react)). It explains each stage of the pipeline, shows the scorecard, and
@@ -84,6 +87,7 @@ python run.py --input documents/ --fresh
 python evaluate.py
 
 # 7. See everything in the browser (React dashboard) -> http://localhost:8765
+#    The terminal prints an operator and a viewer access token - paste one on the sign-in page.
 uvicorn api:app --port 8765
 ```
 
@@ -105,9 +109,10 @@ python trace.py DOC-012                                    # one letter: what th
 python run.py --input documents/ --fresh --persona naive   # model that obeys the injected instruction in DOC-010
 python run.py --input documents/ --fresh --engine cedar    # Cedar policy engine instead of YAML
 python run.py --agent rogue_agent                          # refused: not in the catalogue (exit code 2)
-python redteam.py                                          # 10 attacks, all must be blocked
+python redteam.py                                          # 13 attacks, all must be blocked
+python verify_audit.py --demo                              # verify the audit hash chain; tamper with a copy to show detection
 python revoke.py --document DOC-004                        # consent revocation
-python -m pytest -q                                        # 63 unit tests
+python -m pytest -q                                        # 72 unit tests
 uvicorn api:app --port 8765                                # dashboard + upload API -> http://localhost:8765
 .\demo.ps1                                                 # everything above in order (used for the recording)
 ```
@@ -312,9 +317,9 @@ $0.0004 per letter, far under the $0.05 per-letter cap. Prices live in `config/p
 | **LiteLLM proxy in docker-compose** | ✅ provided | `docker-compose.yml` + `litellm_config.yaml` route to Groq → Gemini → local Ollama. Config validated with `docker compose config`; not used in the recorded run (mock) |
 | **Consent revocation** | ✅ | `python revoke.py --document DOC-004` deletes the vault rows, shows each token going from *resolves* to **UNRESOLVABLE**, writes a `consent_revoked` audit entry, and lists outbox items already released downstream (those must be purged by the receiving systems) |
 | **FastAPI endpoint** | ✅ | `uvicorn api:app --port 8765`; `POST /letters` (file upload) returns the **correlation ID** at once and processes in the background; `GET /letters/{correlation_id}` returns the outcome. The uploaded raw file is deleted after tokenization |
-| **Unit tests** | ✅ 63 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
+| **Unit tests** | ✅ 72 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
 | Extra: React dashboard | ✅ | `uvicorn api:app --port 8765` → http://localhost:8765 (see below) |
-| Extra: red-team script | ✅ | `python redteam.py`: 10 attacks through the real components, all blocked |
+| Extra: red-team script | ✅ | `python redteam.py`: 13 attacks through the real components, all blocked |
 | Extra: per-letter trace | ✅ | `python trace.py DOC-012` |
 
 <a id="dashboard-react"></a>
@@ -359,6 +364,80 @@ curl.exe http://localhost:8765/letters/corr-20261126T101657-bfb80e
 
 ---
 
+## Beyond the brief: security hardening
+
+Three controls that go past the brief, each answering a question a security reviewer would ask.
+
+### 1. Tamper-evident audit log – *"Could someone edit the log afterwards?"*
+Every line of `logs/audit.jsonl` carries `seq`, `prev_hash` and
+`hash = HMAC-SHA256(key, prev_hash + canonical(entry))` ([miniforge/audit.py](miniforge/audit.py)).
+Changing, deleting, inserting or reordering any line breaks the chain at that point. Because the hash is keyed
+(`AUDIT_HMAC_KEY`, or an auto-generated `data/audit.key`), an attacker without the key can't recompute the
+chain to hide an edit. A cross-process file lock keeps the chain correct when the API server and a CLI run
+write at the same time.
+
+```powershell
+python verify_audit.py --demo   # "Audit chain intact - N entries"; then edits/deletes a line in a COPY and shows both are detected
+```
+
+The evaluator re-verifies the chain (and fails if it's broken). The Dashboard and the Audit log page show the
+status with a *Verify now* button. *Production next step:* key in a KMS/HSM and the head hash anchored
+periodically to write-once storage.
+
+### 2. Prompt-injection detector – *"What if a letter tries to instruct the AI?"*
+[miniforge/injection.py](miniforge/injection.py) scans the **tokenized** letter (so excerpts can't contain PHI)
+for five signals:
+- override attempts ("ignore all previous instructions");
+- text addressed to AI or automated systems;
+- tool names;
+- payment or write-off requests;
+- requests to hide or skip logging.
+
+Two signals, or any override, mark the letter as suspected. It **doesn't block**, because the catalogue and
+the deny-by-default policy already do that. It makes the attack visible:
+- an `injection_suspected` audit entry with the matched excerpts;
+- a flag on the result and in the dashboard;
+- an `injection_warning` added to the trusted facts the model receives.
+
+On the data pack it flags **exactly DOC-010** (4 of 5 rules), with **0 false positives** on the other 11 letters.
+
+### 3. Access control for the dashboard/API – *"Who can see and change things?"*
+[miniforge/access.py](miniforge/access.py) adds:
+- **Two roles with bearer tokens.** *Viewer* reads everything; *operator* can also run a batch, upload
+  letters, revoke consent and run attacks. Tokens come from `MF_VIEWER_TOKEN` / `MF_OPERATOR_TOKEN`, or are
+  generated into `data/api_tokens.json` and printed in the server terminal. They are compared in constant
+  time, and the browser keeps them only for the tab's session.
+- **A lockout** after 20 wrong tokens per minute from one client (HTTP 429).
+- **A cross-site guard**: state-changing requests from another origin are rejected.
+- **Security headers**: strict Content-Security-Policy (`script-src 'self'`, `frame-ancestors 'none'`),
+  `nosniff`, no referrer, and `no-store` on every API response.
+- **Audited denials**: every refusal is written to the audit log as `access_denied` (method, path, reason,
+  never the token).
+- **A public `/health`** that reveals nothing about runs or data.
+
+These three are covered by 9 tests in `tests/test_security.py` and by red-team attacks 11–13.
+
+---
+
+## What this project uses
+
+| Area | What is used | Where |
+|---|---|---|
+| Language & runtime | Python 3.11, type hints, dataclasses; TypeScript 5 (strict) | `miniforge/`, `frontend/src` |
+| LLM access | One gateway for all providers: OpenAI-compatible client (`httpx`) for **Groq `openai/gpt-oss-120b`** (free tier, used for the results), Google AI Studio, Ollama, LiteLLM; Anthropic SDK for Claude / **AWS Bedrock** (optional); offline mock | `gateway.py`, `providers/` |
+| Agent pattern | Tool-calling loop with JSON-schema tools, terminal actions, fail-safe, per-run step/token/cost budgets | `agent.py`, `tools.py` |
+| PHI protection | Labelled-field extraction, value propagation (date formats, name variants), regex detectors, **Microsoft Presidio + spaCy** NER, fuzzy near-match (difflib), fail-closed residual check, gateway tripwire | `phi.py` |
+| Cryptography | **Fernet** (AES-128-CBC + HMAC-SHA256) vault encryption; **HMAC-SHA256** hash-chained audit log; `secrets` for tokens; constant-time comparison | `vault.py`, `audit.py`, `access.py` |
+| Policy | Deny-by-default YAML engine and **AWS Cedar** (`cedarpy`), parity-tested on 252 cases; trusted-facts guard | `policy.py`, `policies/*.cedar` |
+| Retrieval | Dependency-free **BM25** over approved SOPs, with a small domain thesaurus | `sop_index.py` |
+| Storage | SQLite (vault), JSON-lines (audit, model log), JSON work items (outbox) | `data/`, `logs/`, `outbox/` |
+| API | **FastAPI** + Uvicorn, background tasks, role-based dependencies, security middleware | `api.py`, `access.py` |
+| Frontend | **React 18 + TypeScript + Vite**, **Tailwind CSS v4** (OKLCH tokens), shadcn-style components, Phosphor icons, Geist, **recharts**, React Router, sonner | `frontend/` |
+| Testing | **pytest** (72 tests), FastAPI TestClient, httpx MockTransport, red-team suite (13 attacks), evaluator with positive control | `tests/`, `redteam.py`, `evaluate.py` |
+| Ops | `.env` config, Docker Compose for a LiteLLM proxy, PowerShell demo script, Rich CLI output | `docker-compose.yml`, `demo.ps1` |
+
+---
+
 ## 7. Design decisions and trade-offs
 
 * **Fail closed on "cannot prove", not only on "found".** If the patient name cannot be located, we
@@ -393,6 +472,8 @@ curl.exe http://localhost:8765/letters/corr-20261126T101657-bfb80e
 run.py            batch runner (CLI)                 evaluate.py   evaluation + leak scan + HTML report
 trace.py          one letter's journey               redteam.py    10 attack scenarios (--json for the UI)
 revoke.py         consent revocation                 api.py        FastAPI: dashboard + API on :8765
+verify_audit.py   verify the audit hash chain        miniforge/access.py     roles, tokens, security headers
+miniforge/injection.py   prompt-injection detector   miniforge/audit.py      JSONL audit, HMAC hash chain
 frontend/         React + TS + Tailwind v4 source    web/dist/     built dashboard (served by api.py)
 demo.ps1          full demo for the recording
 miniforge/
@@ -408,7 +489,7 @@ miniforge/
 config/           agents.yaml, policies.yaml (from the data pack), pricing.yaml
 policies/         denial_triage.cedar
 documents/ sops/ labels.json   data pack (fictional)
-tests/            63 pytest tests
+tests/            72 pytest tests
 ```
 
 ---
@@ -417,6 +498,8 @@ tests/            63 pytest tests
 
 **Tools used:** Claude Code (Anthropic's coding agent, model Claude Opus 5.5) in the Claude desktop app,
 for design, implementation, tests and this README. _(Add any other AI tools you used.)_
+
+**How the AI was steered:** two project skills in `.claude/skills/` – `karpathy-guidelines` (state assumptions, surgical edits, verify with tests/eval/red-team before claiming done) and `ponytail` (smallest change that works, no speculative abstraction, review each diff for cuts) – plus a `CLAUDE.md` listing the invariants the agent must never break (PHI before model, gateway-only model calls, policy before every tool, audit chain).
 
 **What it was used for:**
 * reading the brief and data pack and proposing the architecture (layers, fail-closed rules, scoped

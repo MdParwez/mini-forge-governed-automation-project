@@ -36,8 +36,12 @@ def main(argv=None) -> int:
     if args.persona:
         os.environ["MOCK_PERSONA"] = args.persona
     if args.fresh:
-        for d in ("outbox", "logs", "results", "data"):
+        for d in ("outbox", "logs", "results"):
             shutil.rmtree(ROOT / d, ignore_errors=True)
+        # wipe the vault and uploads, but keep keys and API tokens (data/*.key, data/api_tokens.json)
+        for f in ("vault.sqlite", "inbox"):
+            target = ROOT / "data" / f
+            shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
 
     from rich.console import Console
     from rich.panel import Panel

@@ -20,7 +20,11 @@ API:
     GET  /api/audit?run_id=               audit entries of a run (default: latest)
     POST /api/redteam                     run the 10 red-team checks (mock model, isolated folder)
     POST /api/revoke/{correlation_id}     consent revocation
-    GET  /health
+    GET  /api/whoami | /api/audit/verify
+    GET  /health                          public liveness check
+
+Every route except / , /assets and /health needs a bearer token (Authorization: Bearer <token>):
+viewer for reads, operator for POSTs. See miniforge/access.py.
 """
 from __future__ import annotations
 
@@ -34,11 +38,14 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
+from contextlib import asynccontextmanager
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from miniforge.audit import audit, new_id
+from miniforge.access import hardening_middleware, require, startup_banner
+from miniforge.audit import audit, new_id, verify_chain
 from miniforge.config import get_settings, load_agents_config, load_policies_config, load_pricing
 from miniforge.phi import PhiTokenizer
 from miniforge.pipeline import Runner
@@ -47,7 +54,15 @@ from miniforge.vault import Vault
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "web" / "dist"
-app = FastAPI(title="Mini-Forge", description="PHI-safe denial triage - dashboard and upload API.")
+@asynccontextmanager
+async def _lifespan(_app):
+    print(startup_banner(), flush=True)  # where to sign in, and with which token
+    yield
+
+
+app = FastAPI(title="Mini-Forge", description="PHI-safe denial triage - dashboard and upload API.", lifespan=_lifespan)
+app.middleware("http")(hardening_middleware)
+VIEWER, OPERATOR = Depends(require("viewer")), Depends(require("operator"))
 _lock = threading.Lock()
 _runner: Runner | None = None
 _status: dict[str, dict] = {}
@@ -91,7 +106,7 @@ def _process(path: Path, document_id: str, correlation_id: str) -> None:
 
 
 @app.post("/letters")
-async def upload_letter(file: UploadFile, background: BackgroundTasks):
+async def upload_letter(file: UploadFile, background: BackgroundTasks, role: str = OPERATOR):
     data = await file.read()
     if len(data) > 200_000:
         raise HTTPException(413, "letter too large")
@@ -111,14 +126,14 @@ async def upload_letter(file: UploadFile, background: BackgroundTasks):
 
 
 @app.get("/letters/{key}")
-def letter_status(key: str):
+def letter_status(key: str, role: str = VIEWER):
     if key not in _status:
         raise HTTPException(404, "unknown correlation id")
     return _public(_status[key])
 
 
 @app.get("/api/uploads")
-def uploads():
+def uploads(role: str = VIEWER):
     return [_public(u) for u in reversed(list(_status.values()))][:20]
 
 
@@ -133,7 +148,7 @@ def _run_batch() -> None:
             _batch.update(state="running", run_id=r.run_id, total=len(files), done=0, current=None,
                           started=time.time(), finished=[])
             audit("run_started", None, r.run_id, None, agent=r.agent.name, provider=s.llm_provider,
-                  model=s.llm_model, policy_engine=r.policy.name, documents=len(files), source="dashboard")
+                  model=s.llm_model, policy_engine=r.policy.name, documents=len(files), source="dashboard", actor_role="operator")
             results = []
             for f in files:
                 _batch["current"] = f.stem
@@ -154,7 +169,7 @@ def _run_batch() -> None:
 
 
 @app.post("/api/run")
-def start_run():
+def start_run(role: str = OPERATOR):
     if _batch.get("state") in ("running", "starting"):
         raise HTTPException(409, "a run is already in progress")
     _batch.clear()
@@ -164,17 +179,17 @@ def start_run():
 
 
 @app.get("/api/run/status")
-def run_status():
+def run_status(role: str = VIEWER):
     return _batch
 
 
 # ------------------------------------------------------------------ read models
 @app.get("/api/summary")
-def summary():
+def summary(role: str = VIEWER):
     s = get_settings()
     latest = s.results_dir / "latest.json"
     if not latest.exists():
-        return {"run": None, "eval": None, "settings": health()}
+        return {"run": None, "eval": None, "settings": _settings_info()}
     run = json.loads(latest.read_text(encoding="utf-8"))
     ev_path = ROOT / "reports" / "eval_latest.json"
     ev = json.loads(ev_path.read_text(encoding="utf-8")) if ev_path.exists() else None
@@ -182,7 +197,7 @@ def summary():
         from evaluate import evaluate, write_reports
         ev = evaluate(latest, ROOT / "labels.json")
         write_reports(ev)
-    return {"run": run, "eval": ev, "settings": health()}
+    return {"run": run, "eval": ev, "settings": _settings_info()}
 
 
 def _find_result(key: str) -> dict:
@@ -200,7 +215,7 @@ def _find_result(key: str) -> dict:
 
 
 @app.get("/api/trace/{key}")
-def trace(key: str):
+def trace(key: str, role: str = VIEWER):
     s = get_settings()
     res = _find_result(key)
     corr = res["correlation_id"]
@@ -245,7 +260,7 @@ def trace(key: str):
 
 
 @app.get("/api/audit")
-def audit_log(run_id: str | None = None, limit: int = 5000):
+def audit_log(run_id: str | None = None, limit: int = 5000, role: str = VIEWER):
     """Audit entries of one run (default: the latest batch run). Holds tokens and field names, never PHI."""
     s = get_settings()
     if not run_id:
@@ -256,11 +271,11 @@ def audit_log(run_id: str | None = None, limit: int = 5000):
 
 
 @app.get("/api/config")
-def config():
+def config(role: str = VIEWER):
     ix = SopIndex()
     pricing = load_pricing()
     return {
-        "settings": health(),
+        "settings": _settings_info(),
         "agents": load_agents_config().get("agents", {}),
         "policies": load_policies_config(),
         "sops": [{"sop_id": x.sop_id, "title": x.title, "status": x.status, "action": x.action,
@@ -271,7 +286,7 @@ def config():
 
 
 @app.post("/api/redteam")
-def redteam():
+def redteam(role: str = OPERATOR):
     env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MODEL": "mock-triage-1", "PYTHONIOENCODING": "utf-8"}
     p = subprocess.run([sys.executable, str(ROOT / "redteam.py"), "--json"], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=180)
@@ -282,7 +297,7 @@ def redteam():
 
 
 @app.post("/api/revoke/{correlation_id}")
-def revoke(correlation_id: str):
+def revoke(correlation_id: str, role: str = OPERATOR):
     vault = Vault()
     try:
         tokens = vault.tokens(correlation_id)
@@ -293,17 +308,33 @@ def revoke(correlation_id: str):
     finally:
         vault.close()
     released = sorted(x.name for x in get_settings().outbox_dir.glob(f"*__{correlation_id}-*.json"))
-    audit("consent_revoked", correlation_id, None, None, reason="revoked from dashboard",
+    audit("consent_revoked", correlation_id, None, None, reason="revoked from dashboard", actor_role=role,
           vault_rows_deleted=deleted, tokens=[t["token"] for t in after],
           tokens_resolvable_after=sum(a["resolves"] for a in after), downstream_outbox_items=released)
     return {"deleted": deleted, "resolvable_before": before, "tokens": after, "downstream_outbox_items": released}
 
 
-@app.get("/health")
-def health():
+def _settings_info() -> dict:
     s = get_settings()
     return {"ok": True, "provider": s.llm_provider, "model": s.llm_model, "policy_engine": s.policy_engine,
             "mock_persona": s.mock_persona if s.llm_provider == "mock" else None}
+
+
+@app.get("/health")
+def health():
+    """Public liveness check - reveals nothing about runs or data."""
+    return {"ok": True, "auth": "bearer token (viewer / operator)"}
+
+
+@app.get("/api/whoami")
+def whoami(role: str = VIEWER):
+    return {"role": role, "can_operate": role == "operator", "settings": _settings_info()}
+
+
+@app.get("/api/audit/verify")
+def audit_verify(role: str = VIEWER):
+    """Re-compute the HMAC hash chain of logs/audit.jsonl."""
+    return verify_chain()
 
 
 # ------------------------------------------------------------------ React app

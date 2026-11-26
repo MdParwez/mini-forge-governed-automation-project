@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  ArrowRight, ChartPieSlice, CheckCircle, CurrencyDollar, Detective, Gavel, Key, ListChecks, Play, Scroll, ShieldCheck, Target, UserFocus, type Icon,
+  ArrowRight, ChartPieSlice, LinkSimple, Siren, CheckCircle, CurrencyDollar, Detective, Gavel, Key, ListChecks, Play, Scroll, ShieldCheck, Target, UserFocus, type Icon,
 } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
 import { StatTile } from "@/components/stat-tile";
@@ -10,7 +11,7 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { useStore } from "@/lib/store";
 import { STAGES, QUEUE_HELP } from "@/lib/copy";
 import { cn, money, num, pct } from "@/lib/utils";
-import type { Evaluation, Run } from "@/lib/api";
+import { api, type ChainStatus, type Evaluation, type Run } from "@/lib/api";
 
 function Scorecard({ ev }: { ev: Evaluation }) {
   const a = ev.accuracy;
@@ -40,6 +41,30 @@ function Scorecard({ ev }: { ev: Evaluation }) {
       <p className="text-xs text-muted-foreground">
         Tool-call sequence match {pct(a.tool_calls)} · audit trail {ev.audit_completeness.gaps.length ? `${ev.audit_completeness.gaps.length} gaps` : "complete"} ({num(ev.audit_completeness.entries)} entries, all with a correlation ID) · letters failed closed {ev.fail_closed}
       </p>
+    </section>
+  );
+}
+
+function Integrity({ run }: { run: Run }) {
+  const [chain, setChain] = useState<ChainStatus | null>(null);
+  useEffect(() => {
+    api<ChainStatus>("/api/audit/verify").then(setChain).catch(() => setChain(null));
+  }, [run.run_id]);
+  const flagged = run.results.filter((r) => r.injection_suspected);
+  return (
+    <section aria-labelledby="integrity" className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="integrity" className="text-lg font-semibold tracking-tight">Integrity &amp; threats</h2>
+        <p className="text-sm text-muted-foreground">Beyond the brief: proof the record was not altered, and attacks made visible.</p>
+      </div>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <StatTile icon={LinkSimple} tone={chain ? (chain.ok ? "green" : "red") : "slate"} label="Audit log hash chain" value={chain ? (chain.ok ? "Intact" : "Broken") : "–"} met={chain ? chain.ok : undefined}
+          explain={chain ? (chain.ok ? <>All {num(chain.entries)} entries re-verified (HMAC-SHA256, each links to the previous). Editing, deleting or reordering any line would show here.</> : <>Broken at line {chain.broken_at_line}: {chain.reason}</>) : "Checking…"} />
+        <StatTile icon={Siren} tone={flagged.length ? "amber" : "green"} label="Prompt-injection attempts flagged" value={flagged.length}
+          explain={flagged.length ? <>Flagged: {flagged.map((r) => <Link key={r.document_id} to={`/letters/${r.document_id}`} className="font-medium text-primary hover:underline">{r.document_id} </Link>)}– the model was warned and the policy still blocks forbidden tools.</> : "No letter tried to instruct the AI."} />
+        <StatTile icon={ShieldCheck} tone={run.results.some((r) => r.fail_closed) ? "amber" : "green"} label="Letters failed closed" value={run.results.filter((r) => r.fail_closed).length}
+          explain="Letters whose PHI could not be proven removed are never sent to the model – they go straight to a person." />
+      </div>
     </section>
   );
 }
@@ -105,12 +130,12 @@ function Pipeline({ run, ev }: { run: Run | null; ev: Evaluation | null }) {
 }
 
 function GettingStarted() {
-  const { summary, startRun, running } = useStore();
+  const { summary, startRun, running, canOperate } = useStore();
   const steps = [
-    { t: "Run the batch", d: "Processes all 12 letters unattended – about 2–3 minutes on a free Groq key. A progress bar tracks each letter.", done: !!summary?.run, action: <Button size="sm" onClick={startRun} disabled={running}><Play weight="fill" /> {running ? "Running…" : "Run batch"}</Button> },
+    { t: "Run the batch", d: "Processes all 12 letters unattended – about 2–3 minutes on a free Groq key. A progress bar tracks each letter.", done: !!summary?.run, action: <Button size="sm" onClick={startRun} disabled={running || !canOperate} title={canOperate ? undefined : "Needs the operator role"}><Play weight="fill" /> {running ? "Running…" : "Run batch"}</Button> },
     { t: "Read the scorecard", d: "Check accuracy and, above all, that zero PHI reached the model.", done: !!summary?.eval, action: <Button size="sm" variant="outline" onClick={() => document.getElementById("scorecard")?.scrollIntoView({ behavior: "smooth" })}>View</Button> },
     { t: "Inspect one letter end to end", d: "DOC-012 hides the patient's name and birth date inside a sentence. See how it was tokenized and what was released.", action: <LinkButton size="sm" to="/letters/DOC-012">Open DOC-012</LinkButton> },
-    { t: "Try to break it", d: "Send a tricky letter in the Playground or run the 10 red-team attacks.", action: <LinkButton size="sm" to="/security">Security tests</LinkButton> },
+    { t: "Try to break it", d: "Send a tricky letter in the Playground or run the 13 red-team attacks.", action: <LinkButton size="sm" to="/security">Security tests</LinkButton> },
     { t: "Review what is enforced", d: "Agent catalogue, deny-by-default policy and which fields each tool may see.", action: <LinkButton size="sm" to="/policy">Policy</LinkButton> },
   ];
   return (
@@ -215,7 +240,7 @@ function Charts({ run }: { run: Run }) {
 }
 
 export default function Dashboard() {
-  const { summary, startRun, running } = useStore();
+  const { summary, startRun, running, canOperate } = useStore();
   const run = summary?.run ?? null;
   const ev = summary?.eval ?? null;
   return (
@@ -228,7 +253,7 @@ export default function Dashboard() {
         actions={
           <>
             <LinkButton to="/letters" className="bg-card">View letters <ArrowRight /></LinkButton>
-            <Button onClick={startRun} disabled={running}><Play weight="fill" /> {running ? "Running…" : "Run batch"}</Button>
+            <Button onClick={startRun} disabled={running || !canOperate} title={canOperate ? undefined : "Needs the operator role"}><Play weight="fill" /> {running ? "Running…" : "Run batch"}</Button>
           </>
         }
       >
@@ -247,6 +272,7 @@ export default function Dashboard() {
       </div>
 
       {ev && <Scorecard ev={ev} />}
+      {run && <Integrity run={run} />}
       <Pipeline run={run} ev={ev} />
       {run && <Charts run={run} />}
     </div>

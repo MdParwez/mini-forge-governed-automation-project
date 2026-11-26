@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ListChecks, MagnifyingGlass } from "@phosphor-icons/react";
+import { ArrowClockwise, CircleNotch, LinkSimple, ListChecks, MagnifyingGlass, SealCheck, SealWarning } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
-import { api, type AuditEvent } from "@/lib/api";
+import { api, type AuditEvent, type ChainStatus } from "@/lib/api";
 import { Tokenized } from "@/lib/phi";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -14,10 +15,11 @@ const GROUPS: Record<string, string[]> = {
   "PHI": ["tokenize", "fail_closed", "detokenize", "gateway_blocked", "consent_revoked"],
   "Model": ["model_call", "model_error", "budget_exceeded"],
   "Policy": ["policy_decision", "tool_denied", "tool_rejected"],
+  "Security": ["injection_suspected", "tool_denied", "gateway_blocked", "fail_closed", "access_denied"],
   "Tools & output": ["tool_requested", "tool_call", "output"],
   "Lifecycle": ["run_started", "document_received", "facts_extracted", "fail_safe", "run_completed", "run_finished"],
 };
-const BAD = new Set(["tool_denied", "fail_closed", "model_error", "budget_exceeded", "gateway_blocked", "fail_safe"]);
+const BAD = new Set(["injection_suspected", "access_denied", "tool_denied", "fail_closed", "model_error", "budget_exceeded", "gateway_blocked", "fail_safe"]);
 
 export default function Audit() {
   const { summary } = useStore();
@@ -25,6 +27,19 @@ export default function Audit() {
   const [group, setGroup] = useState<string>("all");
   const [q, setQ] = useState("");
   const runId = summary?.run?.run_id;
+  const [chain, setChain] = useState<ChainStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const verify = async () => {
+    setChecking(true);
+    try {
+      setChain(await api<ChainStatus>("/api/audit/verify"));
+    } finally {
+      setChecking(false);
+    }
+  };
+  useEffect(() => {
+    verify();
+  }, [runId]);
   useEffect(() => {
     if (runId) api<AuditEvent[]>(`/api/audit?run_id=${encodeURIComponent(runId)}`).then(setEvents).catch(() => setEvents([]));
   }, [runId]);
@@ -41,6 +56,28 @@ export default function Audit() {
         title="Audit log"
         description={<>Every step of the latest run from <code className="font-mono text-xs">logs/audit.jsonl</code>: tokenization, model calls, policy decisions, tool calls and outputs, each tied to a correlation ID. Entries hold tokens and field names – never raw PHI.</>}
       />
+      <Card>
+        <CardHeader
+          icon={LinkSimple}
+          title="Tamper evidence"
+          description="Each entry stores the previous entry's hash and its own HMAC-SHA256, so editing, deleting, inserting or reordering any line breaks the chain from that point."
+          actions={<Button size="sm" variant="outline" onClick={verify} disabled={checking}>{checking ? <CircleNotch className="animate-spin" /> : <ArrowClockwise />} Verify now</Button>}
+        />
+        <CardContent>
+          {chain ? (
+            <div className={cn("flex flex-wrap items-center gap-3 rounded-xl px-4 py-3 ring-1", chain.ok ? "bg-emerald-500/8 ring-emerald-600/20" : "bg-rose-500/10 ring-rose-600/25")}>
+              {chain.ok ? <SealCheck weight="fill" className="size-7 text-emerald-600" /> : <SealWarning weight="fill" className="size-7 text-rose-600" />}
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">{chain.ok ? `Chain intact – all ${chain.entries.toLocaleString()} entries verified` : `Chain broken at line ${chain.broken_at_line}`}</p>
+                <p className="truncate text-xs text-muted-foreground">{chain.ok ? <>Head hash <code className="font-mono">{chain.head_hash}</code></> : chain.reason}</p>
+              </div>
+              <span className="text-xs text-muted-foreground">CLI: <code className="font-mono">python verify_audit.py --demo</code> tampers with a copy to show detection</span>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Checking…</p>
+          )}
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader
           title={`${shown.length.toLocaleString()} of ${events.length.toLocaleString()} entries`}
@@ -70,7 +107,7 @@ export default function Audit() {
           <THead><Tr><Th>Time (UTC)</Th><Th>Letter</Th><Th>Event</Th><Th>Details</Th></Tr></THead>
           <TBody>
             {shown.slice(0, 500).map((e, i) => {
-              const { ts, event, run_id: _r, correlation_id, document_id, ...rest } = e;
+              const { ts, event, run_id: _r, correlation_id: _c, seq: _s, prev_hash: _p, hash: _h, document_id, ...rest } = e;
               return (
                 <Tr key={i}>
                   <Td className="align-top font-mono text-xs whitespace-nowrap text-muted-foreground">{ts.slice(11, 23)}</Td>

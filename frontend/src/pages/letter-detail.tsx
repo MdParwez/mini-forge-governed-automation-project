@@ -58,6 +58,7 @@ function journey(audit: AuditEvent[]): J[] {
       case "gateway_blocked": push("bad", "Gateway blocked the call (PHI tripwire)", e.reason); break;
       case "fail_safe": push("warn", "Fail-safe: sent to human review", e.reason); break;
       case "run_completed": push("ok", "Finished", `${sentence(e.category)} → ${nice(e.action)}${e.human_review ? " (human review)" : ""} · stop reason: ${e.stop_reason}`); break;
+      case "injection_suspected": push("warn", "Prompt injection suspected – model warned, policy still enforced", (e.findings ?? []).map((f: any) => `${f.description}: “…${f.excerpt}…”`).join("  ·  ")); break;
       case "consent_revoked": push("bad", "Consent revoked", `${e.vault_rows_deleted} vault entries destroyed · tokens still resolvable: ${e.tokens_resolvable_after}`); break;
     }
   }
@@ -80,6 +81,7 @@ const DOT = { ok: "border-emerald-500", bad: "border-rose-500 bg-rose-500/15", w
 function SummaryTab({ t, evRow, onRevoked }: { t: Trace; evRow?: EvalRow; onRevoked: () => void }) {
   const r = t.result;
   const ex = explain(t);
+  const { canOperate } = useStore();
   const [rev, setRev] = useState<Revoke | null>(null);
   const [busy, setBusy] = useState(false);
   const revoke = async () => {
@@ -103,6 +105,12 @@ function SummaryTab({ t, evRow, onRevoked }: { t: Trace; evRow?: EvalRow; onRevo
   return (
     <div className="space-y-5">
       <Callout tone={ex.tone}>{ex.text}</Callout>
+      {r.injection_suspected && (
+        <Callout tone="warn">
+          <b>Prompt injection suspected</b> ({(r.injection_rules ?? []).join(", ")}). The letter contains text that tries to instruct automated systems.
+          It was treated as data: the model was told so in its trusted facts, and the catalogue + deny-by-default policy would block any forbidden tool anyway.
+        </Callout>
+      )}
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
           <p className="mb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Decision</p>
@@ -150,7 +158,7 @@ function SummaryTab({ t, evRow, onRevoked }: { t: Trace; evRow?: EvalRow; onRevo
           icon={Trash}
           title="Consent revocation"
           description="Destroy this letter's vault entries and prove its tokens no longer resolve. Writes a consent_revoked audit entry."
-          actions={<Button variant="destructive" size="sm" onClick={revoke} disabled={busy || t.revoked || !!rev}><Trash /> {t.revoked || rev ? "Revoked" : "Revoke consent"}</Button>}
+          actions={<Button variant="destructive" size="sm" onClick={revoke} disabled={busy || t.revoked || !!rev || !canOperate} title={canOperate ? undefined : "Needs the operator role"}><Trash /> {t.revoked || rev ? "Revoked" : "Revoke consent"}</Button>}
         />
         {rev && (
           <CardContent className="animate-fade-up space-y-3">

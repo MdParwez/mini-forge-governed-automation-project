@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
 import { api, type RedTeam } from "@/lib/api";
+import { useStore } from "@/lib/store";
 
 // The defence-in-depth layers, in the order a letter meets them.
 const LAYERS = [
@@ -22,6 +23,7 @@ const LAYERS = [
 ];
 
 export default function Security() {
+  const { canOperate } = useStore();
   const [res, setRes] = useState<RedTeam | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
@@ -43,7 +45,7 @@ export default function Security() {
         accent="security"
         title="Security tests"
         description="Try to break the safety rules. Each attack goes through the real catalogue, policy engine, tool executor, vault and gateway – offline, in a scratch folder, at no cost."
-        actions={<Button onClick={run} disabled={busy}>{busy ? <CircleNotch className="animate-spin" /> : <Bug weight="fill" />} {busy ? "Attacking…" : "Run 10 attacks"}</Button>}
+        actions={<Button onClick={run} disabled={busy || !canOperate} title={canOperate ? undefined : "Needs the operator role"}>{busy ? <CircleNotch className="animate-spin" /> : <Bug weight="fill" />} {busy ? "Attacking…" : "Run 13 attacks"}</Button>}
       />
 
       <Card>
@@ -75,7 +77,7 @@ export default function Security() {
           </>
         ) : (
           <CardContent className="text-sm leading-relaxed text-muted-foreground">
-            Covers: running an agent that is not in the catalogue · calling <code className="font-mono">submit_to_payer</code> or <code className="font-mono">write_off</code> (the prompt injection in DOC-010) · drafting an appeal over $5,000 · lying about the category to unlock the patient-name release · acting without an SOP · citing the draft SOP-110 · smuggling another letter's token and a birth-date token into a work item · sending raw PHI to the model · a letter whose PHI cannot be proven removed. Same as <code className="font-mono">python redteam.py</code>.
+            Covers: running an agent that is not in the catalogue · calling <code className="font-mono">submit_to_payer</code> or <code className="font-mono">write_off</code> (the prompt injection in DOC-010) · drafting an appeal over $5,000 · lying about the category to unlock the patient-name release · acting without an SOP · citing the draft SOP-110 · smuggling another letter's token and a birth-date token into a work item · sending raw PHI to the model · a letter whose PHI cannot be proven removed · editing an audit entry to hide what happened · a viewer token trying to revoke consent · an instruction to the AI hidden inside a letter. Same as <code className="font-mono">python redteam.py</code>.
           </CardContent>
         )}
       </Card>

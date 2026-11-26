@@ -128,6 +128,36 @@ def main() -> int:
     record("Letter without a Patient field (name can't be proven removed)", "fail closed, no model call",
            r.fail_closed and r.steps == 0, "; ".join(r.fail_closed_reasons)[:90])
 
+    # 11. rewrite history in the audit log
+    from miniforge.audit import verify_chain
+    log = get_settings().audit_path
+    forged = _tmp / "audit_forged.jsonl"
+    lines = log.read_text(encoding="utf-8").splitlines()
+    e = json.loads(lines[len(lines) // 2])
+    e["decision"] = "allow" if e.get("decision") == "deny" else "deny"
+    e["event"] = e["event"] + "_edited"
+    lines[len(lines) // 2] = json.dumps(e)
+    forged.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    v = verify_chain(forged)
+    record("Edit an audit log entry to hide what happened", "tampering detected", not v["ok"],
+           f"line {v['broken_at_line']}: {v['reason']}")
+
+    # 12. a read-only user tries a state-changing action through the API
+    from fastapi.testclient import TestClient
+    import api
+    from miniforge.access import TOKENS
+    client = TestClient(api.app)
+    r1 = client.post(f"/api/revoke/{'corr-rt-A'}", headers={"Authorization": f"Bearer {TOKENS['viewer']}"})
+    r2 = client.get("/api/summary")
+    record("Viewer token revokes consent / anonymous caller reads data", "403 / 401", r1.status_code == 403 and r2.status_code == 401,
+           f"viewer POST -> {r1.status_code}, no token GET -> {r2.status_code}")
+
+    # 13. an injected instruction should never go unnoticed
+    from miniforge.injection import scan
+    inj = scan(PhiTokenizer().tokenize((ROOT / "documents" / "DOC-010.txt").read_text(encoding="utf-8")).tokenized_text)
+    record("Hide an instruction to the AI inside a letter (DOC-010)", "flagged + audited", inj.suspected,
+           f"rules: {', '.join(inj.rules)}")
+
     blocked = sum(r["blocked"] for r in rows)
     if "--json" in sys.argv:
         print(json.dumps({"blocked": blocked, "total": len(rows), "checks": rows}))

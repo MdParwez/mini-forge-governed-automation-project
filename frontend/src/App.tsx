@@ -4,6 +4,7 @@ import { CircleNotch, WarningCircle } from "@phosphor-icons/react";
 import { AppHeader } from "@/components/app-header";
 import { MobileNav, Sidebar } from "@/components/sidebar";
 import { StoreProvider, useStore } from "@/lib/store";
+import { SignIn } from "@/components/sign-in";
 import Dashboard from "@/pages/dashboard";
 import Letters from "@/pages/letters";
 import LetterDetail from "@/pages/letter-detail";
@@ -31,7 +32,9 @@ function RunProgress() {
 }
 
 function Shell() {
-  const { loadError } = useStore();
+  const { loadError, auth, authChecked } = useStore();
+  if (!authChecked) return <div className="grid min-h-screen place-items-center"><CircleNotch className="size-6 animate-spin text-primary" /></div>;
+  if (!auth) return <SignIn />;
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-muted/40">
       <AppHeader />
