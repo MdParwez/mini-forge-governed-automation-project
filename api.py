@@ -17,6 +17,7 @@ API:
     GET  /api/summary                     latest results + evaluation
     GET  /api/trace/{document_id | correlation_id}
     GET  /api/config                      agent catalogue, policy, SOP library
+    GET  /api/audit?run_id=               audit entries of a run (default: latest)
     POST /api/redteam                     run the 10 red-team checks (mock model, isolated folder)
     POST /api/revoke/{correlation_id}     consent revocation
     GET  /health
@@ -241,6 +242,17 @@ def trace(key: str):
                          "output_tokens": m["output_tokens"], "latency_ms": m["latency_ms"]} for m in model_calls],
         "audit": events, "outbox": outbox,
     }
+
+
+@app.get("/api/audit")
+def audit_log(run_id: str | None = None, limit: int = 5000):
+    """Audit entries of one run (default: the latest batch run). Holds tokens and field names, never PHI."""
+    s = get_settings()
+    if not run_id:
+        latest = s.results_dir / "latest.json"
+        run_id = json.loads(latest.read_text(encoding="utf-8"))["run_id"] if latest.exists() else None
+    rows = [e for e in _jsonl(s.audit_path) if e.get("run_id") == run_id] if run_id else []
+    return rows[: max(1, min(limit, 20000))]
 
 
 @app.get("/api/config")

@@ -1,0 +1,151 @@
+/* Design tokens follow the house system used in TIM Support (AssetManagement-1 app/globals.css):
+   OKLCH palette, navy sidebar, blue primary, ambient shadows, spring easing, Geist. */
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-phi-patient: var(--phi-patient);
+  --color-phi-dob: var(--phi-dob);
+  --color-phi-member: var(--phi-member);
+  --color-phi-claim: var(--phi-claim);
+  --color-phi-dos: var(--phi-dos);
+  --color-phi-date: var(--phi-date);
+  --color-phi-other: var(--phi-other);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-bento: var(--radius-bento);
+  --radius-bento-inner: calc(var(--radius-bento) - 0.375rem);
+  --shadow-ambient-sm: var(--shadow-ambient-sm);
+  --shadow-ambient-md: var(--shadow-ambient-md);
+  --shadow-ambient-lg: var(--shadow-ambient-lg);
+  --ease-spring: var(--ease-spring);
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    --background: oklch(0.985 0.002 247);
+    --foreground: oklch(0.2 0.02 255);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.2 0.02 255);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.2 0.02 255);
+    --primary: oklch(0.47 0.16 255);
+    --primary-foreground: oklch(0.98 0.005 255);
+    --secondary: oklch(0.95 0.008 255);
+    --secondary-foreground: oklch(0.25 0.02 255);
+    --muted: oklch(0.955 0.006 255);
+    --muted-foreground: oklch(0.5 0.02 255);
+    --accent: oklch(0.93 0.03 255);
+    --accent-foreground: oklch(0.3 0.05 255);
+    --destructive: oklch(0.577 0.22 25);
+    --border: oklch(0.9 0.008 255);
+    --input: oklch(0.9 0.008 255);
+    --ring: oklch(0.47 0.16 255);
+    --chart-1: oklch(0.55 0.16 255);
+    --chart-2: oklch(0.72 0.15 70);
+    --chart-3: oklch(0.6 0.13 175);
+    --chart-4: oklch(0.62 0.18 20);
+    --chart-5: oklch(0.55 0.14 305);
+    --radius: 0.5rem;
+    --sidebar: oklch(0.26 0.08 262);
+    --sidebar-foreground: oklch(0.95 0.01 262);
+    --sidebar-primary: oklch(0.55 0.17 256);
+    --sidebar-primary-foreground: oklch(0.99 0.005 262);
+    --sidebar-accent: oklch(0.32 0.08 262);
+    --sidebar-accent-foreground: oklch(0.98 0.008 262);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --radius-bento: 2rem;
+    --shadow-ambient-sm: 0 1px 2px oklch(0.2 0.02 255 / 4%), 0 1px 1px oklch(0.2 0.02 255 / 3%);
+    --shadow-ambient-md: 0 4px 12px oklch(0.2 0.02 255 / 6%), 0 2px 4px oklch(0.2 0.02 255 / 4%);
+    --shadow-ambient-lg: 0 16px 40px oklch(0.2 0.02 255 / 8%), 0 4px 10px oklch(0.2 0.02 255 / 5%);
+    --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+    /* PHI field colours (meaning: which identifier) */
+    --phi-patient: oklch(0.55 0.19 25);
+    --phi-dob: oklch(0.6 0.15 60);
+    --phi-member: oklch(0.52 0.18 300);
+    --phi-claim: oklch(0.5 0.17 260);
+    --phi-dos: oklch(0.52 0.11 180);
+    --phi-date: oklch(0.55 0.02 255);
+    --phi-other: oklch(0.55 0.18 350);
+  }
+  .dark {
+    --background: oklch(0.16 0.015 255);
+    --foreground: oklch(0.95 0.005 255);
+    --card: oklch(0.2 0.02 255);
+    --card-foreground: oklch(0.95 0.005 255);
+    --popover: oklch(0.2 0.02 255);
+    --popover-foreground: oklch(0.95 0.005 255);
+    --primary: oklch(0.65 0.15 255);
+    --primary-foreground: oklch(0.16 0.015 255);
+    --secondary: oklch(0.27 0.02 255);
+    --secondary-foreground: oklch(0.95 0.005 255);
+    --muted: oklch(0.25 0.015 255);
+    --muted-foreground: oklch(0.65 0.02 255);
+    --accent: oklch(0.3 0.04 255);
+    --accent-foreground: oklch(0.95 0.005 255);
+    --destructive: oklch(0.704 0.19 22.2);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.65 0.15 255);
+    --chart-1: oklch(0.65 0.15 255);
+    --chart-2: oklch(0.67 0.14 70);
+    --chart-3: oklch(0.64 0.13 175);
+    --chart-4: oklch(0.64 0.17 20);
+    --chart-5: oklch(0.64 0.14 305);
+    --sidebar: oklch(0.19 0.04 262);
+    --sidebar-accent: oklch(0.26 0.05 262);
+    --phi-patient: oklch(0.75 0.15 25);
+    --phi-dob: oklch(0.8 0.13 70);
+    --phi-member: oklch(0.75 0.14 300);
+    --phi-claim: oklch(0.75 0.13 260);
+    --phi-dos: oklch(0.78 0.1 180);
+    --phi-date: oklch(0.75 0.02 255);
+    --phi-other: oklch(0.75 0.15 350);
+  }
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground antialiased; font-feature-settings: "cv11"; }
+  ::selection { background: oklch(0.83 0.12 212 / 0.35); }
+}
+
+@utility text-balance { text-wrap: balance; }
+@utility scrollbar-none { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+
+@keyframes fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.animate-fade-up { animation: fade-up 0.3s var(--ease-spring) both; }
+@media (prefers-reduced-motion: reduce) { .animate-fade-up { animation: none; } }

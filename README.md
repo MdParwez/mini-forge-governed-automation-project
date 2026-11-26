@@ -325,17 +325,28 @@ uvicorn api:app --port 8765        # then open http://localhost:8765
 ```
 
 The built app is committed in `web/dist/`, so **no Node.js is needed to use it**. FastAPI serves it next to
-the API. The source is in `frontend/` (React 18 + Vite). To change it:
-`cd frontend; npm install; npm run dev` (hot reload on :5173, API proxied to :8765), then `npm run build`.
+the API. The source is in `frontend/`. It follows the same enterprise stack and design system as the team's
+internal tools (TIM Support): **React 18 + TypeScript + Vite, Tailwind CSS v4 with OKLCH design tokens,
+shadcn-style UI primitives, Phosphor duotone icons, the Geist typeface, sonner toasts, recharts and React
+Router**. The shell is the same too: a navy gradient header with search and the primary action, a
+collapsible navy sidebar, a "bento" page header with one accent colour per area, and tone-coded stat tiles.
+Light and dark mode follow the operating system.
 
-| Page | What a first-time user gets |
+To change it: `cd frontend; npm install; npm run dev` (hot reload on :5173, API proxied to :8765), then
+`npm run build` (typechecks with `tsc` first).
+
+| Page (sidebar) | What a first-time user gets |
 |---|---|
-| **Overview** | A plain-language explanation of the system; a 5-step **Start here** checklist; an interactive **How it works** pipeline (7 stages, each with *what happens / why it matters / where in the code* and a live number from the last run); a **scorecard** where every number says what it measures and its target; where the letters went |
-| **Letters** | Filterable list (routed / human review / mismatches) with an **inspector** per letter: *Summary & journey* (the decision in one sentence, comparison with `labels.json`, every audited step in plain words, **consent revocation** button); *PHI protection* (raw letter with PHI highlighted by field **next to** exactly what the model received, plus a release matrix of which real values each work item got); *Agent steps* (the actual model ↔ tool conversation with SOP hit scores and the policy verdict on each call); *Work items*; *Audit log* |
-| **Try it yourself** | 6 sample letters, each exercising one safety rule (routine, name hidden in a sentence, prompt injection, over-$5,000 appeal, no patient field → fail closed, garbled OCR name → fail closed), an editor and drag-and-drop upload, each with the expected outcome; **Run attacks** runs the 10 red-team checks |
-| **Rules & config** | The agent catalogue and limits, the policy as a tool × field release matrix, work-queue mapping, the SOP library (approved vs. excluded), model and reference price |
+| **Dashboard** | What the system does in one paragraph and its six rules; a 5-step **Getting started** checklist; the latest run's facts; the **scorecard** (8 stat tiles, each with its target and a sentence on what it measures); an interactive **How it works** pipeline (7 stages, each with *what happens / why it matters / where in the code* and a live number); charts of letters per work queue and tokens per letter |
+| **Letters** | Filter tiles (all / routed / human review / mismatches), search, and a data table with outcome, SOP, tools, steps, tokens, cost and the comparison with `labels.json` |
+| **Letter detail** | *Summary & journey* (the decision in one sentence, comparison with the label, every audited step in plain words, **consent revocation**); *PHI protection* (the raw letter with PHI highlighted by field **next to** exactly what the model received, plus a matrix of which real values each work item got); *Agent steps* (the real model ↔ tool conversation with SOP hit scores and the policy verdict on each call); *Work items*; *Audit log* |
+| **Playground** | 6 sample letters, each testing one safety rule (routine, name hidden in a sentence, prompt injection, over-$5,000 appeal, no patient field → fail closed, garbled OCR name → fail closed), an editor and drag-and-drop upload, each with the expected outcome |
+| **Security tests** | Runs the 10 red-team attacks in the page, plus the 9 PHI defence layers in order |
+| **Policy & catalogue** | The agent catalogue and limits, the policy as a tool × field release matrix, the work-queue mapping, the SOP library (approved vs. excluded), model and reference price |
+| **Audit log** | Every audit entry of the latest run, filterable by area (PHI, model, policy, tools, lifecycle) and searchable, linked to each letter |
 
-The **Run batch** button processes all 12 letters in the background, with a live progress bar.
+**Run batch** in the header processes all 12 letters in the background, with a live progress strip;
+`Ctrl+K` or `/` jumps to the letter search.
 
 API example:
 
@@ -382,7 +393,7 @@ curl.exe http://localhost:8765/letters/corr-20261126T101657-bfb80e
 run.py            batch runner (CLI)                 evaluate.py   evaluation + leak scan + HTML report
 trace.py          one letter's journey               redteam.py    10 attack scenarios (--json for the UI)
 revoke.py         consent revocation                 api.py        FastAPI: dashboard + API on :8765
-frontend/         React 18 + Vite source             web/dist/     built dashboard (served by api.py)
+frontend/         React + TS + Tailwind v4 source    web/dist/     built dashboard (served by api.py)
 demo.ps1          full demo for the recording
 miniforge/
   config.py       settings from .env, YAML loading   catalogue.py  agent catalogue
