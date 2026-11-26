@@ -1,0 +1,7 @@
+# Optional extras. Mini-Forge runs fully without these.
+# Microsoft Presidio as an extra PHI detector (person names in free text).
+presidio-analyzer>=2.2
+# Small spaCy English model used by Presidio (free, ~13 MB):
+#   python -m spacy download en_core_web_sm
+# Claude via the Anthropic SDK (paid API - not needed for the free path)
+anthropic>=0.40
