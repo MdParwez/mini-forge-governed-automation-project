@@ -29,3 +29,6 @@ Step "7. Consent revocation for DOC-004"
 
 Step "8. Unit tests"
 & $py -m pytest -q
+
+Step "9. Dashboard: open http://localhost:8765 (Ctrl+C to stop)"
+& $py -m uvicorn api:app --host 127.0.0.1 --port 8765

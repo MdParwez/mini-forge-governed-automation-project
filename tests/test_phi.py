@@ -96,3 +96,11 @@ def test_vault_encrypts_scopes_and_revokes(tmp_path):
     assert b"Jane Q Public" not in (tmp_path / "v.sqlite").read_bytes()  # encrypted at rest
     assert v.revoke("corr-A") == len(r.values)
     assert v.resolve(tok, "corr-A") is None
+
+
+def test_first_or_last_name_alone_is_tokenized():
+    r = PhiTokenizer().tokenize(HEADER + "Coverage for Public ended. Jane called; JANE Q PUBLIC confirmed.\n")
+    assert not r.fail_closed, r.reasons
+    for leaked in ("Public", "Jane", "JANE"):
+        assert leaked not in r.tokenized_text
+    assert "Patient: [PATIENT_NAME_" in r.tokenized_text   # the label itself is untouched

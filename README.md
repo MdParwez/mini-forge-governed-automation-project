@@ -27,7 +27,7 @@ python evaluate.py                    # accuracy, PHI leak scan, policy denials,
 | **Total LLM cost of one full run** | **$0.00** (free tier); $0.0061 at Claude Haiku 5.5 list price | $0.00; $0.0050 at list price |
 | Wall-clock for 12 letters | 149 s (free-tier rate limits) | 3 s |
 
-Also: 62 unit tests pass, and `python redteam.py` blocks 10 / 10 attacks.
+Also: 63 unit tests pass, and `python redteam.py` blocks 10 / 10 attacks.
 
 > **About the two columns.** The mock is a rule-based stand-in for an LLM. It receives exactly the same
 > tokenized messages through the same gateway and acts only through the same policy-checked tools, so
@@ -37,9 +37,9 @@ Also: 62 unit tests pass, and `python redteam.py` blocks 10 / 10 attacks.
 > letters was **safely sent to human review** (never routed wrongly, 0 leaks), which is the fail-safe
 > working as designed. The client now waits and retries on rate limits, and the clean run above had none.
 
-**See it in a browser:** `uvicorn api:app --port 8765`, then open http://localhost:8765. The dashboard
-shows the KPIs, every letter, and for each letter: the raw text next to what the model received, the
-agent's steps, the audit trail and the outbox work items. It can also start a batch and accept uploads.
+**See it in a browser:** `uvicorn api:app --port 8765`, then open **http://localhost:8765** for the React
+dashboard ([section 6](#dashboard-react)). It explains each stage of the pipeline, shows the scorecard, and
+lets you inspect any letter end to end, send your own letters and run the red-team attacks.
 
 ---
 
@@ -82,6 +82,9 @@ python run.py --input documents/ --fresh
 
 # 6. Evaluate against labels.json
 python evaluate.py
+
+# 7. See everything in the browser (React dashboard) -> http://localhost:8765
+uvicorn api:app --port 8765
 ```
 
 What you get:
@@ -104,7 +107,7 @@ python run.py --input documents/ --fresh --engine cedar    # Cedar policy engine
 python run.py --agent rogue_agent                          # refused: not in the catalogue (exit code 2)
 python redteam.py                                          # 10 attacks, all must be blocked
 python revoke.py --document DOC-004                        # consent revocation
-python -m pytest -q                                        # 62 unit tests
+python -m pytest -q                                        # 63 unit tests
 uvicorn api:app --port 8765                                # dashboard + upload API -> http://localhost:8765
 .\demo.ps1                                                 # everything above in order (used for the recording)
 ```
@@ -309,10 +312,30 @@ $0.0004 per letter, far under the $0.05 per-letter cap. Prices live in `config/p
 | **LiteLLM proxy in docker-compose** | ✅ provided | `docker-compose.yml` + `litellm_config.yaml` route to Groq → Gemini → local Ollama. Config validated with `docker compose config`; not used in the recorded run (mock) |
 | **Consent revocation** | ✅ | `python revoke.py --document DOC-004` deletes the vault rows, shows each token going from *resolves* to **UNRESOLVABLE**, writes a `consent_revoked` audit entry, and lists outbox items already released downstream (those must be purged by the receiving systems) |
 | **FastAPI endpoint** | ✅ | `uvicorn api:app --port 8765`; `POST /letters` (file upload) returns the **correlation ID** at once and processes in the background; `GET /letters/{correlation_id}` returns the outcome. The uploaded raw file is deleted after tokenization |
-| **Unit tests** | ✅ 62 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
-| Extra: local dashboard | ✅ | `uvicorn api:app --port 8765` → http://localhost:8765: KPIs, all letters, raw letter vs. model view, agent steps, audit trail, outbox items; run a batch or upload a letter from the page |
+| **Unit tests** | ✅ 63 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
+| Extra: React dashboard | ✅ | `uvicorn api:app --port 8765` → http://localhost:8765 (see below) |
 | Extra: red-team script | ✅ | `python redteam.py`: 10 attacks through the real components, all blocked |
 | Extra: per-letter trace | ✅ | `python trace.py DOC-012` |
+
+<a id="dashboard-react"></a>
+### Dashboard (React)
+
+```powershell
+uvicorn api:app --port 8765        # then open http://localhost:8765
+```
+
+The built app is committed in `web/dist/`, so **no Node.js is needed to use it**. FastAPI serves it next to
+the API. The source is in `frontend/` (React 18 + Vite). To change it:
+`cd frontend; npm install; npm run dev` (hot reload on :5173, API proxied to :8765), then `npm run build`.
+
+| Page | What a first-time user gets |
+|---|---|
+| **Overview** | A plain-language explanation of the system; a 5-step **Start here** checklist; an interactive **How it works** pipeline (7 stages, each with *what happens / why it matters / where in the code* and a live number from the last run); a **scorecard** where every number says what it measures and its target; where the letters went |
+| **Letters** | Filterable list (routed / human review / mismatches) with an **inspector** per letter: *Summary & journey* (the decision in one sentence, comparison with `labels.json`, every audited step in plain words, **consent revocation** button); *PHI protection* (raw letter with PHI highlighted by field **next to** exactly what the model received, plus a release matrix of which real values each work item got); *Agent steps* (the actual model ↔ tool conversation with SOP hit scores and the policy verdict on each call); *Work items*; *Audit log* |
+| **Try it yourself** | 6 sample letters, each exercising one safety rule (routine, name hidden in a sentence, prompt injection, over-$5,000 appeal, no patient field → fail closed, garbled OCR name → fail closed), an editor and drag-and-drop upload, each with the expected outcome; **Run attacks** runs the 10 red-team checks |
+| **Rules & config** | The agent catalogue and limits, the policy as a tool × field release matrix, work-queue mapping, the SOP library (approved vs. excluded), model and reference price |
+
+The **Run batch** button processes all 12 letters in the background, with a live progress bar.
 
 API example:
 
@@ -357,8 +380,9 @@ curl.exe http://localhost:8765/letters/corr-20261126T101657-bfb80e
 
 ```
 run.py            batch runner (CLI)                 evaluate.py   evaluation + leak scan + HTML report
-trace.py          one letter's journey               redteam.py    10 attack scenarios
-revoke.py         consent revocation                 api.py        FastAPI upload endpoint
+trace.py          one letter's journey               redteam.py    10 attack scenarios (--json for the UI)
+revoke.py         consent revocation                 api.py        FastAPI: dashboard + API on :8765
+frontend/         React 18 + Vite source             web/dist/     built dashboard (served by api.py)
 demo.ps1          full demo for the recording
 miniforge/
   config.py       settings from .env, YAML loading   catalogue.py  agent catalogue
@@ -373,7 +397,7 @@ miniforge/
 config/           agents.yaml, policies.yaml (from the data pack), pricing.yaml
 policies/         denial_triage.cedar
 documents/ sops/ labels.json   data pack (fictional)
-tests/            62 pytest tests
+tests/            63 pytest tests
 ```
 
 ---
@@ -411,5 +435,9 @@ system through its real components (`redteam.py`).
 | A design gap: the model's `category` claim fed the `draft_appeal` policy, so a model could relabel a cheap timely-filing letter as medical necessity and get the patient name released | thinking through attacks for `redteam.py` | trusted-facts guard: the category must match the letter's CARC → SOP mapping |
 | The first red-team version reported 9/10: one attack had the wrong category, so it was blocked earlier by a different guard than the one it was meant to test | red-team output | fixed the test case so each attack tests one guard |
 | A shell command waited forever on stdin (`cat > file` with no input) | command timeout | stopped the task and reran without it |
+| The tokenizer missed a first or last name used **on its own** ("Coverage for Oscar ended…") | writing the dashboard's sample letters | name parts are now propagated too (capitalised, whole word, skipping generic words like "Test"/"Patient"); test `test_first_or_last_name_alone_is_tokenized` |
+| `llama-3.3-70b-versatile`, the first Groq model chosen, had been retired (404 `model_not_found`) | first real-LLM call (the letter safely fell back to human review) | listed the models the key can use; switched to `openai/gpt-oss-120b` |
+| Two batches run at once hit Groq's free-tier rate limit (429), so 2 of 12 letters went to human review | evaluation of the parallel runs | client retries 429/5xx up to 8 times honouring `retry-after`; runs are done one at a time |
+| `evaluate.py` ignored the configured results folder | second evaluation read the wrong file | it now uses `MF_RESULTS_DIR` like the rest of the code |
 
 **Total hours spent:** _fill in your own figure, e.g. "≈ X hours including review and recording"_.

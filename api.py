@@ -1,36 +1,51 @@
-"""Local dashboard + API (bonus).
+"""Local dashboard + API.
 
     uvicorn api:app --port 8765          ->  open http://localhost:8765
 
-Dashboard (/) shows the latest run: KPIs from the evaluation, every letter, and for each
-letter the raw text next to what the model actually saw, the audit trail and the outbox
-work items. It can start a full batch run and accept letter uploads.
+The React dashboard (frontend/, built into web/dist/) explains the pipeline, shows the
+latest run's scorecard and every letter, and lets you inspect one letter end to end:
+raw text vs. what the model saw, the agent's steps, policy decisions, released fields,
+the audit trail and the outbox items. It can start a batch, take uploads, run the
+red-team checks and revoke consent.
 
 API:
-    POST /letters               upload a .txt letter -> {"correlation_id": ...} (processed in background)
-    GET  /letters/{correlation_id}
-    POST /api/run               start a full batch over documents/
+    POST /letters                         upload a .txt letter -> {"correlation_id": ...}
+    GET  /letters/{correlation_id}        status / outcome of an upload
+    GET  /api/uploads
+    POST /api/run                         start a full batch over documents/
     GET  /api/run/status
-    GET  /api/summary           latest results + evaluation
-    GET  /api/trace/{document_id}
+    GET  /api/summary                     latest results + evaluation
+    GET  /api/trace/{document_id | correlation_id}
+    GET  /api/config                      agent catalogue, policy, SOP library
+    POST /api/redteam                     run the 10 red-team checks (mock model, isolated folder)
+    POST /api/revoke/{correlation_id}     consent revocation
     GET  /health
 """
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from miniforge.audit import audit, new_id
-from miniforge.config import get_settings
+from miniforge.config import get_settings, load_agents_config, load_policies_config, load_pricing
+from miniforge.phi import PhiTokenizer
 from miniforge.pipeline import Runner
+from miniforge.sop_index import SopIndex
+from miniforge.vault import Vault
 
 ROOT = Path(__file__).resolve().parent
+DIST = ROOT / "web" / "dist"
 app = FastAPI(title="Mini-Forge", description="PHI-safe denial triage - dashboard and upload API.")
 _lock = threading.Lock()
 _runner: Runner | None = None
@@ -51,6 +66,10 @@ def _jsonl(path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
+def _public(u: dict) -> dict:
+    return {k: v for k, v in u.items() if k != "full"}
+
+
 # ------------------------------------------------------------------ uploads
 def _process(path: Path, document_id: str, correlation_id: str) -> None:
     _status[correlation_id]["status"] = "processing"
@@ -67,7 +86,7 @@ def _process(path: Path, document_id: str, correlation_id: str) -> None:
                                "category": r.category, "action": r.action, "human_review": r.human_review,
                                "queue": r.queue, "tool_calls": r.tool_calls, "policy_denials": r.policy_denials,
                                "fail_closed": r.fail_closed, "fail_closed_reasons": r.fail_closed_reasons,
-                               "outbox_files": r.outbox_files, "steps": r.steps}
+                               "outbox_files": r.outbox_files, "steps": r.steps, "full": asdict(r)}
 
 
 @app.post("/letters")
@@ -94,12 +113,12 @@ async def upload_letter(file: UploadFile, background: BackgroundTasks):
 def letter_status(key: str):
     if key not in _status:
         raise HTTPException(404, "unknown correlation id")
-    return _status[key]
+    return _public(_status[key])
 
 
 @app.get("/api/uploads")
 def uploads():
-    return list(reversed(list(_status.values())))[:20]
+    return [_public(u) for u in reversed(list(_status.values()))][:20]
 
 
 # ------------------------------------------------------------------ batch run
@@ -111,14 +130,17 @@ def _run_batch() -> None:
         with _lock:
             r = Runner(agent_name="denial_triage")
             _batch.update(state="running", run_id=r.run_id, total=len(files), done=0, current=None,
-                          started=time.time())
+                          started=time.time(), finished=[])
             audit("run_started", None, r.run_id, None, agent=r.agent.name, provider=s.llm_provider,
                   model=s.llm_model, policy_engine=r.policy.name, documents=len(files), source="dashboard")
             results = []
             for f in files:
                 _batch["current"] = f.stem
-                results.append(r.process(f))
+                res = r.process(f)
+                results.append(res)
                 _batch["done"] = len(results)
+                _batch["finished"].append({"document_id": res.document_id, "category": res.category,
+                                           "action": res.action, "human_review": res.human_review})
             r.write_results(results, "documents/")
             audit("run_finished", None, r.run_id, None, documents=len(results),
                   tokens=sum(x.input_tokens + x.output_tokens for x in results),
@@ -132,7 +154,7 @@ def _run_batch() -> None:
 
 @app.post("/api/run")
 def start_run():
-    if _batch.get("state") == "running":
+    if _batch.get("state") in ("running", "starting"):
         raise HTTPException(409, "a run is already in progress")
     _batch.clear()
     _batch.update(state="starting")
@@ -155,23 +177,31 @@ def summary():
     run = json.loads(latest.read_text(encoding="utf-8"))
     ev_path = ROOT / "reports" / "eval_latest.json"
     ev = json.loads(ev_path.read_text(encoding="utf-8")) if ev_path.exists() else None
-    if ev and ev.get("run_id") != run["run_id"]:
+    if not ev or ev.get("run_id") != run["run_id"]:
         from evaluate import evaluate, write_reports
         ev = evaluate(latest, ROOT / "labels.json")
         write_reports(ev)
     return {"run": run, "eval": ev, "settings": health()}
 
 
-@app.get("/api/trace/{document_id}")
-def trace(document_id: str):
+def _find_result(key: str) -> dict:
+    """key = a document id from the latest batch run, or a correlation id (batch or upload)."""
+    for u in _status.values():
+        if u.get("correlation_id") == key and u.get("full"):
+            return u["full"]
+    latest = get_settings().results_dir / "latest.json"
+    if latest.exists():
+        run = json.loads(latest.read_text(encoding="utf-8"))
+        for r in run["results"]:
+            if key in (r["document_id"], r["correlation_id"]):
+                return r
+    raise HTTPException(404, "letter not found in the latest run or uploads")
+
+
+@app.get("/api/trace/{key}")
+def trace(key: str):
     s = get_settings()
-    latest = s.results_dir / "latest.json"
-    if not latest.exists():
-        raise HTTPException(404, "no run yet")
-    run = json.loads(latest.read_text(encoding="utf-8"))
-    res = next((r for r in run["results"] if r["document_id"] == document_id), None)
-    if not res:
-        raise HTTPException(404, "letter not in latest run")
+    res = _find_result(key)
     corr = res["correlation_id"]
     model_calls = [m for m in _jsonl(s.model_requests_path) if m.get("correlation_id") == corr]
     model_input = None
@@ -184,11 +214,28 @@ def trace(document_id: str):
         p = Path(rel) if Path(rel).is_absolute() else ROOT / rel
         if p.exists():
             outbox.append(json.loads(p.read_text(encoding="utf-8")))
-    raw_path = ROOT / "documents" / f"{document_id}.txt"
+
+    # Raw text only for letters from documents/ (uploads are deleted after tokenization).
+    raw = None
+    received = next((e for e in events if e["event"] == "document_received"), {})
+    raw_path = ROOT / "documents" / str(received.get("file", ""))
+    if received.get("file") and raw_path.is_file():
+        raw = raw_path.read_text(encoding="utf-8")
+    # Where the PHI sits in the raw letter - for highlighting on this local page only.
+    phi_spans = []
+    if raw:
+        tok = PhiTokenizer().tokenize(raw)
+        fields = {t["token"]: t["field"] for t in tok.tokens}
+        phi_spans = [{"field": fields[t], "value": v} for t, v in tok.values.items()]
+    # tool results the model got back (tokenized), in order
+    tool_results = []
+    if model_calls:
+        tool_results = [{"tool": m.get("name"), "content": m["content"]}
+                        for m in model_calls[-1]["request"]["messages"] if m["role"] == "tool"]
     return {
-        "result": res, "correlation_id": corr,
-        "raw_letter": raw_path.read_text(encoding="utf-8") if raw_path.exists() else None,
-        "model_input": model_input,
+        "result": res, "correlation_id": corr, "raw_letter": raw, "phi_spans": phi_spans,
+        "model_input": model_input, "tool_results": tool_results,
+        "revoked": any(e["event"] == "consent_revoked" for e in events),
         "model_steps": [{"step": m["step"], "content": m["response"]["content"],
                          "tool_calls": m["response"]["tool_calls"], "input_tokens": m["input_tokens"],
                          "output_tokens": m["output_tokens"], "latency_ms": m["latency_ms"]} for m in model_calls],
@@ -196,12 +243,65 @@ def trace(document_id: str):
     }
 
 
+@app.get("/api/config")
+def config():
+    ix = SopIndex()
+    pricing = load_pricing()
+    return {
+        "settings": health(),
+        "agents": load_agents_config().get("agents", {}),
+        "policies": load_policies_config(),
+        "sops": [{"sop_id": x.sop_id, "title": x.title, "status": x.status, "action": x.action,
+                  "category": x.category, "indexed": x in ix.indexed} for x in ix.indexed + ix.excluded],
+        "reference_model": pricing.get("reference_model"),
+        "reference_price": (pricing.get("models") or {}).get(pricing.get("reference_model"), {}),
+    }
+
+
+@app.post("/api/redteam")
+def redteam():
+    env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MODEL": "mock-triage-1", "PYTHONIOENCODING": "utf-8"}
+    p = subprocess.run([sys.executable, str(ROOT / "redteam.py"), "--json"], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=180)
+    try:
+        return json.loads(p.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        raise HTTPException(500, "red-team run failed: " + p.stderr[-400:])
+
+
+@app.post("/api/revoke/{correlation_id}")
+def revoke(correlation_id: str):
+    vault = Vault()
+    try:
+        tokens = vault.tokens(correlation_id)
+        before = sum(vault.resolve(t, correlation_id) is not None for t, _ in tokens)
+        deleted = vault.revoke(correlation_id)
+        after = [{"token": t, "field": f, "resolves": vault.resolve(t, correlation_id) is not None}
+                 for t, f in tokens]
+    finally:
+        vault.close()
+    released = sorted(x.name for x in get_settings().outbox_dir.glob(f"*__{correlation_id}-*.json"))
+    audit("consent_revoked", correlation_id, None, None, reason="revoked from dashboard",
+          vault_rows_deleted=deleted, tokens=[t["token"] for t in after],
+          tokens_resolvable_after=sum(a["resolves"] for a in after), downstream_outbox_items=released)
+    return {"deleted": deleted, "resolvable_before": before, "tokens": after, "downstream_outbox_items": released}
+
+
 @app.get("/health")
 def health():
     s = get_settings()
-    return {"ok": True, "provider": s.llm_provider, "model": s.llm_model, "policy_engine": s.policy_engine}
+    return {"ok": True, "provider": s.llm_provider, "model": s.llm_model, "policy_engine": s.policy_engine,
+            "mock_persona": s.mock_persona if s.llm_provider == "mock" else None}
+
+
+# ------------------------------------------------------------------ React app
+if (DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
 
 @app.get("/")
 def dashboard():
-    return FileResponse(ROOT / "web" / "index.html")
+    index = DIST / "index.html"
+    if not index.exists():
+        raise HTTPException(503, "dashboard not built: cd frontend && npm install && npm run build")
+    return FileResponse(index)

@@ -75,6 +75,8 @@ CUE_NAME_RE = re.compile(
     rf"|\b(?:Dear|Re:|patient|member|beneficiary|insured|subscriber|enrollee)\s+(?P<n2>{NAME_WORD}(?:\s+{NAME_WORD}){{1,3}})"
 )
 # words that, if captured after a cue, mean it is not a person name
+NAME_PART_STOPWORDS = {"test", "patient", "member", "claim", "date", "service", "the", "and", "for", "von", "van",
+                       "der", "del", "mr", "mrs", "ms", "dr", "jr", "sr", "ii", "iii"}
 NAME_STOPWORDS = {"Services", "Provider", "Department", "Claims", "Plan", "Health", "Care", "Program",
                   "Medicaid", "Medicare", "Advantage", "Team", "Unit", "The", "This", "Your", "Our"}
 
@@ -204,6 +206,16 @@ class PhiTokenizer:
         out = text
         for variant, tok in sorted(replacements, key=lambda x: -len(x[0])):
             out = re.sub(re.escape(variant), tok, out, flags=re.IGNORECASE)
+        # a first or last name on its own ("Coverage for Oscar ended..."): capitalised, whole word,
+        # skipping generic words that also appear in test names / labels ("Test", "Patient").
+        for fld, value in labelled:
+            if fld != "patient_name":
+                continue
+            tok = token_for(fld, value, "label")
+            for part in value.split():
+                part = part.strip(".,")
+                if len(part) >= 3 and part[0].isupper() and part.lower() not in NAME_PART_STOPWORDS:
+                    out = re.sub(rf"(?<![\w\[]){re.escape(part)}(?!\w)", tok, out)
         res.detectors.append("propagation")
 
         # ---- 3. pattern detectors on whatever is left
