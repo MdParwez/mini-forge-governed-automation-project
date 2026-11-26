@@ -64,10 +64,10 @@ class Runner:
         self.gateway = ModelGateway(run_id=self.run_id)
         self.tokenizer = PhiTokenizer(vault=self.vault)
 
-    def process(self, path: Path, document_id: str | None = None) -> DocResult:
+    def process(self, path: Path, document_id: str | None = None, correlation_id: str | None = None) -> DocResult:
         t0 = datetime.now(timezone.utc)
         document_id = document_id or path.stem
-        correlation_id = new_id("corr")
+        correlation_id = correlation_id or new_id("corr")
         raw = path.read_text(encoding="utf-8")
         res = DocResult(document_id=document_id, correlation_id=correlation_id)
         audit("document_received", correlation_id, self.run_id, document_id, file=path.name,

@@ -45,7 +45,7 @@ def main(argv=None) -> int:
 
     from miniforge.audit import audit, new_id
     from miniforge.catalogue import AgentNotInCatalogue
-    from miniforge.config import get_settings
+    from miniforge.config import display_path, get_settings
     from miniforge.pipeline import Runner
 
     console = Console(width=max(Console().width, 150))
@@ -62,7 +62,7 @@ def main(argv=None) -> int:
         run_id = new_id("run")
         audit("agent_refused", None, run_id, None, agent=args.agent, reason=str(e))
         console.print(Panel(f"[bold red]REFUSED[/]\n{e}\n\nNothing was processed. "
-                            f"This refusal was written to {s.audit_path.relative_to(ROOT)}.",
+                            f"This refusal was written to {display_path(s.audit_path)}.",
                             title="Agent catalogue", border_style="red"))
         return 2
 
@@ -124,8 +124,8 @@ def main(argv=None) -> int:
         f"fail-closed: {sum(r.fail_closed for r in results)}\n"
         f"model calls: {sum(r.steps for r in results)}   tokens: {tokens:,}   "
         f"cost: [bold]${cost:.4f}[/] actual, ${ref:.4f} at {runner.gateway.reference_model} list price\n"
-        f"outbox: {len(list(s.outbox_dir.glob('*.json')))} files   results: {path.relative_to(ROOT)}   "
-        f"audit: {s.audit_path.relative_to(ROOT)}\n\n"
+        f"outbox: {len(list(s.outbox_dir.glob('*.json')))} files   results: {display_path(path)}   "
+        f"audit: {display_path(s.audit_path)}\n\n"
         f"Next: [bold]python evaluate.py[/]",
         border_style="green"))
     return 0

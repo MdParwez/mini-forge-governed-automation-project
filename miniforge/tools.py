@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 from .audit import audit
 from .catalogue import AgentSpec
-from .config import get_settings, load_policies_config
+from .config import display_path, get_settings, load_policies_config
 from .facts import LetterFacts
 from .phi import TOKEN_RE
 from .sop_index import SopIndex
@@ -238,11 +238,11 @@ class ToolExecutor:
         audit("tool_call", c.correlation_id, c.run_id, c.document_id, tool=tool, seq=c.seq, actor=actor,
               queue=queue, action=action, category=args.get("category"), sop_id=args.get("sop_id"))
         audit("output", c.correlation_id, c.run_id, c.document_id, tool=tool, seq=c.seq,
-              outbox_file=path.relative_to(get_settings().root).as_posix(), queue=queue)
+              outbox_file=display_path(path), queue=queue)
 
         c.executed.append({"tool": tool, "args": args, "queue": queue, "action": action,
                            "work_item_id": work_item_id, "actor": actor,
-                           "outbox_file": path.relative_to(get_settings().root).as_posix()})
+                           "outbox_file": display_path(path)})
         if tool in TERMINAL_TOOLS:
             c.terminal = True
         # acknowledgement for the model stays tokenized

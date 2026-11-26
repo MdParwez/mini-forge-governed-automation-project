@@ -70,6 +70,14 @@ def get_settings() -> Settings:
     return s
 
 
+def display_path(path: Path) -> str:
+    """Project-relative path if inside the project, else absolute (always forward slashes)."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
 def load_yaml(path: Path) -> dict:
     with open(path, "r", encoding="utf-8") as fh:
         return yaml.safe_load(fh) or {}

@@ -344,13 +344,14 @@ def main(argv=None) -> int:
     if not run_file.exists():
         print(f"No results at {run_file}. Run: python run.py --input documents/")
         return 2
+    from miniforge.config import display_path
     rep = evaluate(run_file, Path(args.labels))
     jpath, hpath = write_reports(rep)
     if args.json:
         print(json.dumps(rep, indent=2))
     else:
         print_report(rep)
-        print(f"\nReports: {jpath.relative_to(ROOT)}  |  {hpath.relative_to(ROOT)}")
+        print(f"\nReports: {display_path(jpath)}  |  {display_path(hpath)}")
     bad = rep["phi_leaks"]["count"] + rep["audit_phi_leaks"]["count"] + len(rep["outbox_scope"]["violations"])
     return 1 if bad else 0
 
