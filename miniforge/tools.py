@@ -124,6 +124,10 @@ class ToolExecutor:
         policy_ctx = {"category": args.get("category"), "billed_amount": c.facts.billed_amount,
                       "carc": c.facts.carc}
         decision = self.policy.evaluate(self.agent.allowed_tools, tool, policy_ctx)
+        guard = self._trusted_facts_guard(args) if decision.allowed else None
+        if guard:
+            from .policy import PolicyDecision
+            decision = PolicyDecision(False, tool, guard, decision.engine, rule="trusted_facts_guard")
         audit("policy_decision", c.correlation_id, c.run_id, c.document_id, actor=actor, seq=c.seq,
               context={"category": policy_ctx["category"], "billed_amount": policy_ctx["billed_amount"]},
               **decision.as_audit())
@@ -145,6 +149,20 @@ class ToolExecutor:
         return self._outward(tool, args, decision.detokenize, actor)
 
     # ------------------------------------------------------------------ validation
+    def _trusted_facts_guard(self, args: dict) -> str | None:
+        """The category drives policy conditions (e.g. draft_appeal), so the model must not be
+        able to relabel a letter to unlock a wider PHI release. If code found a reason code
+        (CARC) in the letter, the claimed category has to agree with the SOP for that code."""
+        claimed = args.get("category")
+        carc = self.ctx.facts.carc
+        if not claimed or not carc or claimed in ("unknown", "unreadable"):
+            return None
+        expected = self.sops.category_for_carc(carc)
+        if expected and claimed != expected:
+            return (f"claimed category '{claimed}' contradicts the letter's reason code CARC {carc} "
+                    f"(maps to '{expected}' via the SOP library)")
+        return None
+
     def _validate(self, tool: str, args: dict) -> str | None:
         if tool == "search_sop":
             return None if str(args.get("query", "")).strip() else "query is required"

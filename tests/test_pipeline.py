@@ -128,3 +128,14 @@ def test_budget_exhaustion_falls_back_to_human_review(monkeypatch):
                              max_tokens_per_run=20000, max_cost_usd_per_run=0.05)
     r = runner.process(ROOT / "documents" / "DOC-004.txt")   # needs 3 steps
     assert r.human_review and r.stop_reason.startswith("budget_exceeded")
+
+
+def test_model_cannot_relabel_a_letter_to_unlock_draft_appeal():
+    # timely-filing letter (CARC 29, $640): claiming medical_necessity would satisfy the
+    # draft_appeal policy and release the patient name - the trusted CARC guard must deny it.
+    ex, ctx = _executor("Patient: A B\nMember ID: X-1\nBilled amount: $640.00\n"
+                        "Claim adjustment reason code: 29\n")
+    ex.execute("search_sop", {"query": "medical necessity CARC 50"})
+    res = ex.execute("draft_appeal", {"category": "medical_necessity", "sop_id": "SOP-104", "appeal_body": "x",
+                                      "records_to_attach": ["notes"]})
+    assert res["status"] == "denied" and "CARC 29" in res["reason"]

@@ -93,6 +93,14 @@ class SopIndex:
         n = len(self._docs)
         self._idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
 
+    def category_for_carc(self, carc: str) -> str | None:
+        """'50' -> 'medical_necessity', using the 'CARC nn' in approved SOP titles."""
+        for s in self.indexed:
+            m = re.search(r"CARC\s*(\d+)", s.title)
+            if m and m.group(1) == str(carc).strip() and s.category:
+                return s.category
+        return None
+
     def get(self, sop_id: str) -> Sop | None:
         return next((s for s in self.indexed if s.sop_id == sop_id), None)
 
