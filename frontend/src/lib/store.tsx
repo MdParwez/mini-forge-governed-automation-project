@@ -72,17 +72,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [poll]);
 
+  // Local mode (default): the server trusts this machine, so whoami succeeds with no token and the app opens
+  // directly. Strict mode (MF_REQUIRE_TOKEN=1): whoami needs a token, and only then is the sign-in page shown.
   const checkAuth = useCallback(async () => {
-    if (!getToken()) {
-      setAuth(null);
-      setAuthChecked(true);
-      return false;
-    }
     try {
       setAuth(await api<WhoAmI>("/api/whoami"));
       return true;
     } catch {
-      setToken(null);
+      if (getToken()) setToken(null);
       setAuth(null);
       return false;
     } finally {

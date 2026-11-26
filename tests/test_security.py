@@ -101,3 +101,14 @@ def test_denials_are_audited_without_the_token():
     c.get("/api/config", headers={"Authorization": "Bearer guess-1234"})
     log = get_settings().audit_path.read_text(encoding="utf-8")
     assert "access_denied" in log and "guess-1234" not in log
+
+
+def test_local_mode_trusts_this_machine_only(monkeypatch):
+    monkeypatch.setenv("MF_REQUIRE_TOKEN", "")
+    local = TestClient(api.app, client=("127.0.0.1", 50000))
+    me = local.get("/api/whoami").json()
+    assert me["role"] == "operator" and me["mode"] == "local"          # no sign-in on the same machine
+    remote = TestClient(api.app, client=("10.1.2.3", 50000))
+    assert remote.get("/api/summary").status_code == 401                # anyone else still needs a token
+    monkeypatch.setenv("MF_REQUIRE_TOKEN", "1")
+    assert local.get("/api/summary").status_code == 401                 # strict mode: tokens everywhere

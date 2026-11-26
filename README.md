@@ -27,7 +27,7 @@ python evaluate.py                    # accuracy, PHI leak scan, policy denials,
 | **Total LLM cost of one full run** | **$0.00** (free tier); $0.0061 at Claude Haiku 5.5 list price | $0.00; $0.0050 at list price |
 | Wall-clock for 12 letters | 149 s (free-tier rate limits) | 3 s |
 
-Also: 72 unit tests pass, `python redteam.py` blocks 13 / 13 attacks, and the audit log is a verified HMAC hash chain ([beyond the brief](#beyond-the-brief-security-hardening)).
+Also: 73 unit tests pass, `python redteam.py` blocks 13 / 13 attacks, and the audit log is a verified HMAC hash chain ([beyond the brief](#beyond-the-brief-security-hardening)).
 
 > **About the two columns.** The mock is a rule-based stand-in for an LLM. It receives exactly the same
 > tokenized messages through the same gateway and acts only through the same policy-checked tools, so
@@ -86,8 +86,7 @@ python run.py --input documents/ --fresh
 # 6. Evaluate against labels.json
 python evaluate.py
 
-# 7. See everything in the browser (React dashboard) -> http://localhost:8765
-#    The terminal prints an operator and a viewer access token - paste one on the sign-in page.
+# 7. See everything in the browser (React dashboard) -> open http://localhost:8765 (no sign-in on this machine)
 uvicorn api:app --port 8765
 ```
 
@@ -112,7 +111,7 @@ python run.py --agent rogue_agent                          # refused: not in the
 python redteam.py                                          # 13 attacks, all must be blocked
 python verify_audit.py --demo                              # verify the audit hash chain; tamper with a copy to show detection
 python revoke.py --document DOC-004                        # consent revocation
-python -m pytest -q                                        # 72 unit tests
+python -m pytest -q                                        # 73 unit tests
 uvicorn api:app --port 8765                                # dashboard + upload API -> http://localhost:8765
 .\demo.ps1                                                 # everything above in order (used for the recording)
 ```
@@ -317,7 +316,7 @@ $0.0004 per letter, far under the $0.05 per-letter cap. Prices live in `config/p
 | **LiteLLM proxy in docker-compose** | ✅ provided | `docker-compose.yml` + `litellm_config.yaml` route to Groq → Gemini → local Ollama. Config validated with `docker compose config`; not used in the recorded run (mock) |
 | **Consent revocation** | ✅ | `python revoke.py --document DOC-004` deletes the vault rows, shows each token going from *resolves* to **UNRESOLVABLE**, writes a `consent_revoked` audit entry, and lists outbox items already released downstream (those must be purged by the receiving systems) |
 | **FastAPI endpoint** | ✅ | `uvicorn api:app --port 8765`; `POST /letters` (file upload) returns the **correlation ID** at once and processes in the background; `GET /letters/{correlation_id}` returns the outcome. The uploaded raw file is deleted after tokenization |
-| **Unit tests** | ✅ 72 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
+| **Unit tests** | ✅ 73 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
 | Extra: React dashboard | ✅ | `uvicorn api:app --port 8765` → http://localhost:8765 (see below) |
 | Extra: red-team script | ✅ | `python redteam.py`: 13 attacks through the real components, all blocked |
 | Extra: per-letter trace | ✅ | `python trace.py DOC-012` |
@@ -402,7 +401,14 @@ the deny-by-default policy already do that. It makes the attack visible:
 On the data pack it flags **exactly DOC-010** (4 of 5 rules), with **0 false positives** on the other 11 letters.
 
 ### 3. Access control for the dashboard/API – *"Who can see and change things?"*
-[miniforge/access.py](miniforge/access.py) adds:
+[miniforge/access.py](miniforge/access.py) has two modes:
+- **Local mode (default) – nothing to configure.** The server listens only on `127.0.0.1`, so requests from the
+  same machine are trusted as operator and the dashboard opens directly, with no sign-in. Any request from
+  another address still needs a token.
+- **Strict mode (`MF_REQUIRE_TOKEN=1`)** for a shared or exposed server: every request needs a token, and the
+  dashboard shows a sign-in page. The tests and red-team run in this mode.
+
+What it enforces:
 - **Two roles with bearer tokens.** *Viewer* reads everything; *operator* can also run a batch, upload
   letters, revoke consent and run attacks. Tokens come from `MF_VIEWER_TOKEN` / `MF_OPERATOR_TOKEN`, or are
   generated into `data/api_tokens.json` and printed in the server terminal. They are compared in constant
@@ -415,7 +421,7 @@ On the data pack it flags **exactly DOC-010** (4 of 5 rules), with **0 false pos
   never the token).
 - **A public `/health`** that reveals nothing about runs or data.
 
-These three are covered by 9 tests in `tests/test_security.py` and by red-team attacks 11–13.
+These three are covered by 10 tests in `tests/test_security.py` (including local vs. strict mode) and by red-team attacks 11–13.
 
 ---
 
@@ -433,7 +439,7 @@ These three are covered by 9 tests in `tests/test_security.py` and by red-team a
 | Storage | SQLite (vault), JSON-lines (audit, model log), JSON work items (outbox) | `data/`, `logs/`, `outbox/` |
 | API | **FastAPI** + Uvicorn, background tasks, role-based dependencies, security middleware | `api.py`, `access.py` |
 | Frontend | **React 18 + TypeScript + Vite**, **Tailwind CSS v4** (OKLCH tokens), shadcn-style components, Phosphor icons, Geist, **recharts**, React Router, sonner | `frontend/` |
-| Testing | **pytest** (72 tests), FastAPI TestClient, httpx MockTransport, red-team suite (13 attacks), evaluator with positive control | `tests/`, `redteam.py`, `evaluate.py` |
+| Testing | **pytest** (73 tests), FastAPI TestClient, httpx MockTransport, red-team suite (13 attacks), evaluator with positive control | `tests/`, `redteam.py`, `evaluate.py` |
 | Ops | `.env` config, Docker Compose for a LiteLLM proxy, PowerShell demo script, Rich CLI output | `docker-compose.yml`, `demo.ps1` |
 
 ---
@@ -489,7 +495,7 @@ miniforge/
 config/           agents.yaml, policies.yaml (from the data pack), pricing.yaml
 policies/         denial_triage.cedar
 documents/ sops/ labels.json   data pack (fictional)
-tests/            72 pytest tests
+tests/            73 pytest tests
 ```
 
 ---

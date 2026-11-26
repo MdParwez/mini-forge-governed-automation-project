@@ -328,7 +328,9 @@ def health():
 
 @app.get("/api/whoami")
 def whoami(role: str = VIEWER):
-    return {"role": role, "can_operate": role == "operator", "settings": _settings_info()}
+    from miniforge.access import require_token
+    return {"role": role, "can_operate": role == "operator", "mode": "token" if require_token() else "local",
+            "settings": _settings_info()}
 
 
 @app.get("/api/audit/verify")

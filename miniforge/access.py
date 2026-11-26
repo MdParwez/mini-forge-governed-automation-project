@@ -1,5 +1,9 @@
 """Access control and HTTP hardening for the dashboard/API (api.py).
 
+* Local mode (default): the server only listens on 127.0.0.1, so requests from this machine with no
+  token are trusted as operator - open http://localhost:8765 and use it, no sign-in.
+  Strict mode (MF_REQUIRE_TOKEN=1, e.g. if the server is ever exposed beyond localhost): every request
+  needs a token, as below.
 * Two roles, each with its own bearer token:
     viewer   - read everything the dashboard shows (no PHI beyond what the outbox already holds)
     operator - viewer + state-changing actions: run a batch, upload a letter, revoke consent, red-team
@@ -28,6 +32,11 @@ from .audit import audit
 from .config import get_settings
 
 ROLES = ("viewer", "operator")
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def require_token() -> bool:
+    return os.environ.get("MF_REQUIRE_TOKEN", "").strip().lower() in ("1", "true", "yes")
 _fails: dict[str, deque] = defaultdict(deque)
 MAX_FAILS_PER_MIN = 20
 
@@ -100,6 +109,9 @@ def require(min_role: str):
             _deny(request, 429, "too many failed sign-in attempts; wait a minute")
         token = _token_from(request)
         role = role_for(token)
+        if role is None and not token and not require_token() and client in LOOPBACK:
+            role = "operator"  # local mode: same machine, no sign-in needed
+            request.state.local = True
         if role is None:
             if token:  # only wrong tokens count towards the lockout, not a page that hasn't signed in yet
                 q.append(now)
@@ -129,9 +141,12 @@ async def hardening_middleware(request: Request, call_next):
 
 
 def startup_banner(port: int = 8765) -> str:
+    if not require_token():
+        return (f"\n  Mini-Forge dashboard  ->  http://localhost:{port}   (open it - no sign-in needed on this machine)\n"
+                "  Strict mode for shared servers: set MF_REQUIRE_TOKEN=1 (tokens in data/api_tokens.json or .env)\n")
     src = "generated into data/api_tokens.json" if _GENERATED else "from .env / data/api_tokens.json"
     return (
-        "\n  Mini-Forge dashboard  ->  http://localhost:{port}\n"
+        "\n  Mini-Forge dashboard  ->  http://localhost:{port}   (strict mode: MF_REQUIRE_TOKEN=1)\n"
         "  Sign in with one of these access tokens ({src}):\n"
         "    operator (run, upload, revoke):  {op}\n"
         "    viewer   (read only):            {vi}\n"

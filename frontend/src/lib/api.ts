@@ -148,7 +148,7 @@ export const setToken = (t: string | null) => {
     /* storage blocked: the user signs in again next load */
   }
 };
-export type WhoAmI = { role: "viewer" | "operator"; can_operate: boolean; settings: Settings };
+export type WhoAmI = { role: "viewer" | "operator"; can_operate: boolean; mode: "local" | "token"; settings: Settings };
 export type ChainStatus = { ok: boolean; entries: number; head_hash: string; broken_at_line: number | null; reason: string | null };
 
 export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {

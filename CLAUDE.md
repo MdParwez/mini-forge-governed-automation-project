@@ -36,7 +36,7 @@ If they conflict: karpathy-guidelines wins on process, ponytail wins on code vol
 4. De-tokenize only the policy-allowed fields for that tool, only for tokens of the same correlation ID.
 5. No raw PHI in `logs/`. Every audit write goes through `audit()`, which keeps the HMAC hash chain valid.
 6. `labels.json` is read only by `evaluate.py`, never at runtime.
-7. Every dashboard/API route except `/`, `/assets` and `/health` needs a viewer or operator token.
+7. Dashboard/API routes are role-checked: local mode trusts only 127.0.0.1; `MF_REQUIRE_TOKEN=1` requires viewer/operator tokens everywhere.
 
 ## Git
 Commit only when the user asks. Never commit `.env`, `data/`, `logs/`, `outbox/` or `results/` (git-ignored).

@@ -133,7 +133,7 @@ export function AppHeader() {
           {running ? <CircleNotch className="size-4 animate-spin" /> : <Play weight="fill" className="size-4" />}
           {running ? `Running ${runStatus.done ?? 0}/${runStatus.total ?? 12}` : "Run batch"}
         </button>
-        {auth && (
+        {auth?.mode === "token" && (
           <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-1 pr-1 pl-3 text-xs ring-1 ring-white/15">
             {auth.role === "operator" ? <UserGear weight="duotone" className="size-4" /> : <Eye weight="duotone" className="size-4" />}
             <span className="font-semibold capitalize">{auth.role}</span>
