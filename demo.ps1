@@ -11,8 +11,8 @@ Step "1. Full batch run (12 letters, unattended)"
 Step "2. Evaluation against labels.json (accuracy, PHI leak scan, cost)"
 & $py evaluate.py
 
-Step "3. What the model actually saw for DOC-012 (tokenized, PHI-free)"
-& $py -c "import json; r=[json.loads(l) for l in open('logs/model_requests.jsonl',encoding='utf-8') if '\"DOC-012\"' in l][0]; print(r['request']['messages'][1]['content'])"
+Step "3. One letter's journey: what the model saw, every audited step, the outbox items"
+& $py trace.py DOC-012
 
 Step "4. Prompt-injection run: naive model + Cedar policy engine"
 & $py run.py --input documents/ --fresh --persona naive --engine cedar --quiet
