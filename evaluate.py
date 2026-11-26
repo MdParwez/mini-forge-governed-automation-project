@@ -341,7 +341,8 @@ def main(argv=None) -> int:
     p.add_argument("--labels", default=str(ROOT / "labels.json"))
     p.add_argument("--json", action="store_true", help="print the JSON report instead of tables")
     args = p.parse_args(argv)
-    run_file = ROOT / "results" / (f"{args.run}.json" if args.run else "latest.json")
+    from miniforge.config import get_settings
+    run_file = get_settings().results_dir / (f"{args.run}.json" if args.run else "latest.json")
     if not run_file.exists():
         print(f"No results at {run_file}. Run: python run.py --input documents/")
         return 2

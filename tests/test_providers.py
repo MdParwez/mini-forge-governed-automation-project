@@ -45,3 +45,19 @@ def test_anthropic_message_conversion():
     assert system == "sys"
     assert msgs[1]["content"][0] == {"type": "tool_use", "id": "c1", "name": "search_sop", "input": {"query": "q"}}
     assert msgs[2]["role"] == "user" and msgs[2]["content"][0]["type"] == "tool_result"
+
+
+def test_openai_compat_retries_rate_limits(monkeypatch):
+    import miniforge.providers.openai_compat as oc
+    monkeypatch.setattr(oc.time, "sleep", lambda s: None)
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] < 4:
+            return httpx.Response(429, headers={"retry-after": "1"}, json={"error": "rate limited"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    p = OpenAICompatProvider("https://example.test/v1")
+    p.client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert p.complete("m", MSGS, TOOLS, 16).content == "ok" and calls["n"] == 4

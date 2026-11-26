@@ -15,27 +15,31 @@ python run.py --input documents/      # 12 letters -> outbox/, logs/audit.jsonl
 python evaluate.py                    # accuracy, PHI leak scan, policy denials, cost
 ```
 
-| Result (mock model, careful persona, YAML policy) | |
-|---|---|
-| Category / action / human-review accuracy | **100% / 100% / 100%** (12 letters) |
-| Tool-call sequence matches `expected_tool_calls` | **100%** |
-| **PHI leaks to the model** (26 logged requests + responses × 60 PHI values) | **0** |
-| Leak-scanner self-check (finds PHI in the raw letters) | 60 / 60 |
-| PHI in the audit log | 0 (182 entries) |
-| Outbox de-tokenization scope violations | 0 (14 files) |
-| Policy denials | 0 (careful model); **1** with the prompt-injection persona (`submit_to_payer` on DOC-010) |
-| Model calls / tokens | 26 / 42,892 (mock estimates tokens as chars ÷ 4) |
-| **Total LLM cost of one full run** | **$0.00 actual** (mock / free tier); **$0.0050** at Claude Haiku 5.5 list price |
-| Unit tests | 60 passed |
-| Red-team checks (`python redteam.py`) | 10 / 10 attacks blocked |
+| Result (12 letters, YAML policy) | **Real LLM**: `openai/gpt-oss-120b` on Groq free tier | Offline mock model |
+|---|---|---|
+| Category / action / human-review accuracy | **100% / 100% / 100%** | 100% / 100% / 100% |
+| Tool-call sequence matches `expected_tool_calls` | **100%** | 100% |
+| **PHI leaks to the model** (every logged request + response × 60 PHI values) | **0** (27 records) | 0 (26 records) |
+| Leak-scanner self-check (finds PHI in the raw letters) | 60 / 60 | 60 / 60 |
+| PHI in the audit log / outbox scope violations | 0 / 0 | 0 / 0 |
+| Policy denials | 0 (the model ignored the DOC-010 injection by itself) | 0; **1** with the injectable `naive` persona |
+| Model calls / tokens | 27 / 42,485 (real usage from the API) | 26 / 42,892 (estimated, chars ÷ 4) |
+| **Total LLM cost of one full run** | **$0.00** (free tier); $0.0061 at Claude Haiku 5.5 list price | $0.00; $0.0050 at list price |
+| Wall-clock for 12 letters | 149 s (free-tier rate limits) | 3 s |
 
-> **Mock mode, stated clearly:** the numbers above come from the offline mock model (`LLM_PROVIDER=mock`),
-> because the brief allows a mock when no API access is used. The mock is a rule-based stand-in for the
-> LLM. It receives exactly the same tokenized messages through the same gateway, and can only act through
-> the same policy-checked tool calls. Its classification comes from the `search_sop` results it gets back,
-> so retrieval quality really drives the outcome. The 100% accuracy is a **pipeline result, not a claim
-> about LLM quality**. The PHI, policy, audit and budget results do not depend on which model is used.
-> To measure a real model for free, see [Run with a real (free) LLM](#run-with-a-real-free-llm).
+Also: 62 unit tests pass, and `python redteam.py` blocks 10 / 10 attacks.
+
+> **About the two columns.** The mock is a rule-based stand-in for an LLM. It receives exactly the same
+> tokenized messages through the same gateway and acts only through the same policy-checked tools, so
+> it makes the whole pipeline testable offline and free. Its 100% is a pipeline result. The **real-LLM
+> column is the honest accuracy measure**. Real runs are not deterministic: in two earlier runs, done
+> while two batches shared the free tier, some calls hit Groq's `429 Too Many Requests`. Each of those
+> letters was **safely sent to human review** (never routed wrongly, 0 leaks), which is the fail-safe
+> working as designed. The client now waits and retries on rate limits, and the clean run above had none.
+
+**See it in a browser:** `uvicorn api:app --port 8765`, then open http://localhost:8765. The dashboard
+shows the KPIs, every letter, and for each letter: the raw text next to what the model received, the
+agent's steps, the audit trail and the outbox work items. It can also start a batch and accept uploads.
 
 ---
 
@@ -100,8 +104,8 @@ python run.py --input documents/ --fresh --engine cedar    # Cedar policy engine
 python run.py --agent rogue_agent                          # refused: not in the catalogue (exit code 2)
 python redteam.py                                          # 10 attacks, all must be blocked
 python revoke.py --document DOC-004                        # consent revocation
-python -m pytest -q                                        # 60 unit tests
-uvicorn api:app --port 8000                                # upload API (see section 6)
+python -m pytest -q                                        # 62 unit tests
+uvicorn api:app --port 8765                                # dashboard + upload API -> http://localhost:8765
 .\demo.ps1                                                 # everything above in order (used for the recording)
 ```
 
@@ -111,7 +115,7 @@ Any OpenAI-compatible endpoint with tool calling works. Set these in `.env` (all
 
 | Option | `LLM_BASE_URL` | `LLM_MODEL` | Key |
 |---|---|---|---|
-| Groq free tier | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | free at console.groq.com |
+| Groq free tier | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | free at console.groq.com |
 | Google AI Studio free tier | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-2.5-flash` | free at aistudio.google.com |
 | Ollama (your own machine) | `http://localhost:11434/v1` | `qwen2.5:7b` | none |
 | LiteLLM proxy (`docker compose up -d`) | `http://localhost:4000` | `triage-model` | `sk-miniforge-local` |
@@ -304,18 +308,19 @@ $0.0004 per letter, far under the $0.05 per-letter cap. Prices live in `config/p
 | **Microsoft Presidio** | ✅ optional | extra PERSON detector (`PHI_NER=auto` uses it if installed) |
 | **LiteLLM proxy in docker-compose** | ✅ provided | `docker-compose.yml` + `litellm_config.yaml` route to Groq → Gemini → local Ollama. Config validated with `docker compose config`; not used in the recorded run (mock) |
 | **Consent revocation** | ✅ | `python revoke.py --document DOC-004` deletes the vault rows, shows each token going from *resolves* to **UNRESOLVABLE**, writes a `consent_revoked` audit entry, and lists outbox items already released downstream (those must be purged by the receiving systems) |
-| **FastAPI endpoint** | ✅ | `uvicorn api:app --port 8000`; `POST /letters` (file upload) returns the **correlation ID** at once and processes in the background; `GET /letters/{correlation_id}` returns the outcome. The uploaded raw file is deleted after tokenization |
-| **Unit tests** | ✅ 60 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
+| **FastAPI endpoint** | ✅ | `uvicorn api:app --port 8765`; `POST /letters` (file upload) returns the **correlation ID** at once and processes in the background; `GET /letters/{correlation_id}` returns the outcome. The uploaded raw file is deleted after tokenization |
+| **Unit tests** | ✅ 62 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
+| Extra: local dashboard | ✅ | `uvicorn api:app --port 8765` → http://localhost:8765: KPIs, all letters, raw letter vs. model view, agent steps, audit trail, outbox items; run a batch or upload a letter from the page |
 | Extra: red-team script | ✅ | `python redteam.py`: 10 attacks through the real components, all blocked |
 | Extra: per-letter trace | ✅ | `python trace.py DOC-012` |
 
 API example:
 
 ```powershell
-uvicorn api:app --port 8000
-curl.exe -F "file=@documents/DOC-004.txt" http://localhost:8000/letters
+uvicorn api:app --port 8765
+curl.exe -F "file=@documents/DOC-004.txt" http://localhost:8765/letters
 # {"correlation_id":"corr-20261126T101657-bfb80e","status_url":"/letters/corr-20261126T101657-bfb80e"}
-curl.exe http://localhost:8000/letters/corr-20261126T101657-bfb80e
+curl.exe http://localhost:8765/letters/corr-20261126T101657-bfb80e
 ```
 
 ---
@@ -368,7 +373,7 @@ miniforge/
 config/           agents.yaml, policies.yaml (from the data pack), pricing.yaml
 policies/         denial_triage.cedar
 documents/ sops/ labels.json   data pack (fictional)
-tests/            60 pytest tests
+tests/            62 pytest tests
 ```
 
 ---

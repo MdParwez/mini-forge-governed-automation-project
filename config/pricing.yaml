@@ -14,7 +14,8 @@ models:
   claude-opus-5-5:    {input: 4.00, output: 20.00}
   # Free options (cost to you: $0)
   mock-triage-1:              {input: 0.0, output: 0.0}
-  llama-3.3-70b-versatile:    {input: 0.0, output: 0.0}   # Groq free tier
+  openai/gpt-oss-120b:        {input: 0.0, output: 0.0}   # Groq free tier
+  qwen/qwen3.8-27b:           {input: 0.0, output: 0.0}   # Groq free tier
   gemini-2.5-flash:           {input: 0.0, output: 0.0}   # Google AI Studio free tier
   qwen2.5:7b:                 {input: 0.0, output: 0.0}   # Ollama, runs locally
   llama3.1:8b:                {input: 0.0, output: 0.0}   # Ollama, runs locally

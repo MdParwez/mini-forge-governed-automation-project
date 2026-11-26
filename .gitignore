@@ -9,3 +9,4 @@ outbox/
 logs/
 results/
 reports/
+.claude/

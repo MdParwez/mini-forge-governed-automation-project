@@ -1,7 +1,7 @@
 """Any OpenAI-compatible /chat/completions endpoint with tool calling.
 
 Free options that work with this adapter (set LLM_BASE_URL / LLM_MODEL / LLM_API_KEY):
-  * Groq free tier        https://api.groq.com/openai/v1            llama-3.3-70b-versatile
+  * Groq free tier        https://api.groq.com/openai/v1            openai/gpt-oss-120b
   * Google AI Studio      https://generativelanguage.googleapis.com/v1beta/openai/   gemini-2.5-flash
   * Ollama (local, free)  http://localhost:11434/v1                  qwen2.5:7b
   * LiteLLM proxy         http://localhost:4000                      (see docker-compose.yml)
@@ -52,10 +52,17 @@ class OpenAICompatProvider(Provider):
             "temperature": 0,
             "max_tokens": max_tokens,
         }
-        for attempt in range(4):
+        # Free tiers rate-limit per minute: wait and retry (honouring retry-after) before giving up.
+        # If it still fails, the agent loop's fail-safe sends the letter to human review.
+        max_attempts = 8
+        for attempt in range(max_attempts):
             r = self.client.post(self.url, headers=self.headers, json=body)
-            if r.status_code in (429, 500, 502, 503) and attempt < 3:
-                time.sleep(float(r.headers.get("retry-after", 2 * (attempt + 1))))
+            if r.status_code in (429, 500, 502, 503) and attempt < max_attempts - 1:
+                try:
+                    wait = float(r.headers.get("retry-after", 0))
+                except ValueError:
+                    wait = 0.0
+                time.sleep(min(60.0, max(wait, 2.0 * (attempt + 1))))
                 continue
             r.raise_for_status()
             break
