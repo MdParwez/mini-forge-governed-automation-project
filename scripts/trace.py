@@ -1,6 +1,6 @@
 """Show one letter's full journey through the last run, from the audit log.
 
-    python trace.py DOC-012
+    python scripts/trace.py DOC-012
 
 1. what the model actually received (tokenized),
 2. every audited step in order (tokenize, model calls, policy decisions, tools, outputs),
@@ -12,7 +12,10 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+# scripts/ live one level below the project root; make `import miniforge` work from anywhere
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def main(argv=None) -> int:

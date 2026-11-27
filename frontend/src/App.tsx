@@ -12,6 +12,7 @@ import Playground from "@/pages/playground";
 import Security from "@/pages/security";
 import Policy from "@/pages/policy";
 import Audit from "@/pages/audit";
+import Review from "@/pages/review";
 
 /** Thin progress strip under the header while a batch runs (letters appear as they finish). */
 function RunProgress() {
@@ -54,6 +55,7 @@ function Shell() {
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/letters" element={<Letters />} />
               <Route path="/letters/:key" element={<LetterDetail />} />
+              <Route path="/review" element={<Review />} />
               <Route path="/playground" element={<Playground />} />
               <Route path="/security" element={<Security />} />
               <Route path="/policy" element={<Policy />} />

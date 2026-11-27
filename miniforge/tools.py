@@ -25,6 +25,7 @@ from .audit import audit
 from .catalogue import AgentSpec
 from .config import display_path, get_settings, load_policies_config
 from .facts import LetterFacts
+from .governance import sign_work_item
 from .phi import TOKEN_RE
 from .sop_index import SopIndex
 from .vault import Vault
@@ -89,6 +90,20 @@ def tool_schemas(allowed: tuple[str, ...]) -> list[dict]:
     return [all_tools[t] for t in allowed if t in all_tools]
 
 
+def trusted_facts_guard(claimed: str | None, carc: str | None, sops: SopIndex) -> str | None:
+    """The category drives policy conditions (e.g. draft_appeal), so the model must not be
+    able to relabel a letter to unlock a wider PHI release. If code found a reason code
+    (CARC) in the letter, the claimed category has to agree with the SOP for that code.
+    Returns the denial reason, or None. Shared by the executor and the policy simulator."""
+    if not claimed or not carc or claimed in ("unknown", "unreadable"):
+        return None
+    expected = sops.category_for_carc(carc)
+    if expected and claimed != expected:
+        return (f"claimed category '{claimed}' contradicts the letter's reason code CARC {carc} "
+                f"(maps to '{expected}' via the SOP library)")
+    return None
+
+
 OUTWARD_TOOLS = ("route_to_work_queue", "draft_appeal", "flag_for_human_review")
 TERMINAL_TOOLS = ("route_to_work_queue", "flag_for_human_review")
 
@@ -105,6 +120,7 @@ class RunContext:
     attempted: list[dict] = field(default_factory=list)  # every tool call incl. denied
     terminal: bool = False
     seq: int = 0
+    governance_version: str | None = None
 
 
 class ToolExecutor:
@@ -150,18 +166,7 @@ class ToolExecutor:
 
     # ------------------------------------------------------------------ validation
     def _trusted_facts_guard(self, args: dict) -> str | None:
-        """The category drives policy conditions (e.g. draft_appeal), so the model must not be
-        able to relabel a letter to unlock a wider PHI release. If code found a reason code
-        (CARC) in the letter, the claimed category has to agree with the SOP for that code."""
-        claimed = args.get("category")
-        carc = self.ctx.facts.carc
-        if not claimed or not carc or claimed in ("unknown", "unreadable"):
-            return None
-        expected = self.sops.category_for_carc(carc)
-        if expected and claimed != expected:
-            return (f"claimed category '{claimed}' contradicts the letter's reason code CARC {carc} "
-                    f"(maps to '{expected}' via the SOP library)")
-        return None
+        return trusted_facts_guard(args.get("category"), self.ctx.facts.carc, self.sops)
 
     def _validate(self, tool: str, args: dict) -> str | None:
         if tool == "search_sop":
@@ -247,7 +252,9 @@ class ToolExecutor:
             "trusted_facts": {"billed_amount": c.facts.billed_amount, "carc": c.facts.carc},
             "phi_scope": {"released_fields": sorted(released), "policy_allowed_fields": allowed_fields,
                           "withheld_tokens": sorted(withheld)},
+            "governance_version": c.governance_version,
         }
+        sign_work_item(record)  # downstream systems can verify origin and integrity
         path = get_settings().outbox_dir / f"{c.document_id}__{work_item_id}.json"
         path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 

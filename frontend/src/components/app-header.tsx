@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { MagnifyingGlass, Play, ShieldCheck, CircleNotch, SignOut, UserGear, Eye } from "@phosphor-icons/react";
+import { MagnifyingGlass, Play, ShieldCheck, CircleNotch, SignOut, UserGear, Eye, Sun, Moon, Desktop } from "@phosphor-icons/react";
+import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { useStore } from "@/lib/store";
 import { cn, nice } from "@/lib/utils";
 
@@ -95,6 +96,27 @@ function LetterSearch() {
   );
 }
 
+function ThemeSwitch() {
+  const [theme, setTheme] = useState<Theme>(getTheme);
+  const next: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
+  const Icon = theme === "light" ? Sun : theme === "dark" ? Moon : Desktop;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const t = next[theme];
+        setTheme(t);
+        applyTheme(t);
+      }}
+      aria-label={`Theme: ${theme}. Switch to ${next[theme]}`}
+      title={`Theme: ${theme} (click for ${next[theme]})`}
+      className="grid size-10 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none"
+    >
+      <Icon weight="duotone" className="size-5" />
+    </button>
+  );
+}
+
 export function AppHeader() {
   const { summary, running, startRun, runStatus, auth, canOperate, signOut } = useStore();
   const st = summary?.settings;
@@ -133,6 +155,7 @@ export function AppHeader() {
           {running ? <CircleNotch className="size-4 animate-spin" /> : <Play weight="fill" className="size-4" />}
           {running ? `Running ${runStatus.done ?? 0}/${runStatus.total ?? 12}` : "Run batch"}
         </button>
+        <ThemeSwitch />
         {auth?.mode === "token" && (
           <span className="inline-flex items-center gap-1 rounded-full bg-white/10 py-1 pr-1 pl-3 text-xs ring-1 ring-white/15">
             {auth.role === "operator" ? <UserGear weight="duotone" className="size-4" /> : <Eye weight="duotone" className="size-4" />}

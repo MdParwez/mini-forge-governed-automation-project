@@ -12,8 +12,8 @@ how PHI stays away from the model, and the evaluation results.
 .\.venv\Scripts\python.exe -m pytest -q                       # unit tests (mock model, isolated temp folders)
 .\.venv\Scripts\python.exe run.py --input documents/ --fresh  # batch run (model from .env)
 .\.venv\Scripts\python.exe evaluate.py                        # accuracy, PHI leak scan (target 0), audit chain
-.\.venv\Scripts\python.exe redteam.py                         # 13 attacks, all must be blocked
-.\.venv\Scripts\python.exe verify_audit.py --demo             # audit hash chain
+.\.venv\Scripts\python.exe scripts/redteam.py                         # 14 attacks, all must be blocked
+.\.venv\Scripts\python.exe scripts/verify_audit.py --demo             # audit hash chain
 .\.venv\Scripts\python.exe -m uvicorn api:app --port 8765     # dashboard + API (prints access tokens)
 cd frontend; npm install; npx tsc; npm run build              # dashboard -> web/dist
 ```
@@ -37,6 +37,8 @@ If they conflict: karpathy-guidelines wins on process, ponytail wins on code vol
 5. No raw PHI in `logs/`. Every audit write goes through `audit()`, which keeps the HMAC hash chain valid.
 6. `labels.json` is read only by `evaluate.py`, never at runtime.
 7. Dashboard/API routes are role-checked: local mode trusts only 127.0.0.1; `MF_REQUIRE_TOKEN=1` requires viewer/operator tokens everywhere.
+8. Every outbox work item is signed (`sign_work_item`) and stamped with the governance version.
+9. Human review decisions go through `ToolExecutor.execute()` like the agent's; reviewer notes are PHI-screened.
 
 ## Git
 Commit only when the user asks. Never commit `.env`, `data/`, `logs/`, `outbox/` or `results/` (git-ignored).

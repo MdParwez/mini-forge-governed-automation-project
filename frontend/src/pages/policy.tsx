@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { BookOpenText, Cpu, Gavel, Robot, Tray } from "@phosphor-icons/react";
+import { BookOpenText, CheckCircle, CircleNotch, Cpu, Fingerprint, Flask, Gavel, Robot, SealCheck, Tray, Warning, XCircle } from "@phosphor-icons/react";
+import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge, ToolChip } from "@/components/ui/badge";
 import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
-import { api, type Config } from "@/lib/api";
+import { api, type Config, type Governance, type SimVerdict } from "@/lib/api";
 import { PHI_FIELDS, fieldLabel } from "@/lib/phi";
 import { QUEUE_HELP } from "@/lib/copy";
 import { nice } from "@/lib/utils";
@@ -15,6 +16,97 @@ const cond = (when?: Record<string, any>) =>
     : Object.entries(when)
         .map(([k, v]) => (k.endsWith("_max") ? `${nice(k.slice(0, -4))} ≤ ${typeof v === "number" ? "$" + v.toLocaleString() : v}` : `${nice(k)} = ${nice(String(v))}`))
         .join(" and ");
+
+/** Which rules are in force, as one fingerprint – and whether they changed since the latest run. */
+function GovernanceCard() {
+  const [g, setG] = useState<Governance | null>(null);
+  useEffect(() => {
+    api<Governance>("/api/governance").then(setG).catch(() => setG(null));
+  }, []);
+  return (
+    <Card>
+      <CardHeader icon={Fingerprint} title="Governance version" description="A SHA-256 fingerprint of every rule that governs a decision. It is stamped on each run, audit entry and work item." />
+      <CardContent className="space-y-3">
+        {!g ? <p className="text-sm text-muted-foreground">Loading…</p> : (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <code className="rounded-lg bg-muted px-3 py-1.5 font-mono text-lg font-semibold tracking-wider">{g.current.version}</code>
+              {g.latest_run && (g.drift.length ? (
+                <Badge tone="amber"><Warning weight="fill" /> Changed since the latest run ({g.latest_run.version})</Badge>
+              ) : (
+                <Badge tone="green"><SealCheck weight="fill" /> Same rules as the latest run</Badge>
+              ))}
+            </div>
+            {g.drift.length > 0 && <p className="text-sm text-amber-700 dark:text-amber-300">Changed: {g.drift.join(", ")}. Decisions in the latest run were made under the previous version – re-run to apply the new rules.</p>}
+            <div className="max-h-56 overflow-auto rounded-lg ring-1 ring-foreground/10">
+              <Table>
+                <THead><Tr><Th>Governed component</Th><Th>SHA-256 (first 16)</Th></Tr></THead>
+                <TBody>
+                  {Object.entries(g.current.components).map(([k, v]) => (
+                    <Tr key={k} className={g.drift.includes(k) ? "bg-amber-500/10" : undefined}><Td className="font-mono text-xs">{k}</Td><Td className="font-mono text-xs text-muted-foreground">{v}</Td></Tr>
+                  ))}
+                </TBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Ask the policy a question without running anything: both engines answer side by side. */
+function Simulator({ tools }: { tools: string[] }) {
+  const [tool, setTool] = useState("draft_appeal");
+  const [category, setCategory] = useState("medical_necessity");
+  const [amount, setAmount] = useState("2300");
+  const [carc, setCarc] = useState("50");
+  const [res, setRes] = useState<Record<string, SimVerdict> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ask = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setBusy(true);
+    try {
+      setRes(await api<Record<string, SimVerdict>>("/api/policy/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool, category: category || null, billed_amount: amount === "" ? null : Number(amount), carc: carc || null }),
+      }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    ask();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const field = "h-9 w-full rounded-lg border border-input bg-card px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  const cats = ["medical_necessity", "timely_filing", "authorization_missing", "missing_or_invalid_info", "duplicate_claim", "coverage_terminated", "unknown"];
+  return (
+    <Card>
+      <CardHeader icon={Flask} title="Policy simulator" description="What would the policy decide? Uses the real YAML and Cedar engines and the trusted-facts guard – nothing is executed." />
+      <CardContent className="space-y-4">
+        <form onSubmit={ask} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label className="col-span-2 space-y-1 text-xs font-medium sm:col-span-1">Tool<select className={field} value={tool} onChange={(e) => setTool(e.target.value)}>{tools.map((t) => <option key={t}>{t}</option>)}</select></label>
+          <label className="col-span-2 space-y-1 text-xs font-medium sm:col-span-1">Claimed category<select className={field} value={category} onChange={(e) => setCategory(e.target.value)}>{cats.map((x) => <option key={x} value={x}>{nice(x)}</option>)}</select></label>
+          <label className="space-y-1 text-xs font-medium">Billed amount ($)<input className={field} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} placeholder="unknown" /></label>
+          <label className="space-y-1 text-xs font-medium">Reason code (CARC)<input className={field} value={carc} onChange={(e) => setCarc(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="none" /></label>
+          <Button type="submit" size="sm" disabled={busy} className="col-span-2 sm:col-span-4 sm:justify-self-start">{busy ? <CircleNotch className="animate-spin" /> : <Gavel />} Ask the policy</Button>
+        </form>
+        {res && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Object.entries(res).map(([engine, v]) => (
+              <div key={engine} className={v.allowed ? "rounded-xl bg-emerald-500/8 p-3 ring-1 ring-emerald-600/20" : "rounded-xl bg-rose-500/8 p-3 ring-1 ring-rose-600/20"}>
+                <p className="flex items-center gap-2 text-sm font-semibold">{v.allowed ? <CheckCircle weight="fill" className="size-4 text-emerald-600" /> : <XCircle weight="fill" className="size-4 text-rose-600" />}{engine.toUpperCase()} · {v.allowed ? "Allow" : "Deny"}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{v.reason}</p>
+                {v.allowed && <p className="mt-1 text-xs">Releases: {v.release.length ? v.release.map(fieldLabel).join(", ") : "nothing"}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function Policy() {
   const [c, setC] = useState<Config | null>(null);
@@ -34,6 +126,10 @@ export default function Policy() {
       {!c && !err && <Card className="h-64 animate-pulse bg-muted/50" />}
       {c && (
         <>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <GovernanceCard />
+            <Simulator tools={[...c.agents.denial_triage.allowed_tools, "submit_to_payer", "write_off"]} />
+          </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader icon={Robot} title="Agent catalogue" description="Only agents listed here can run" />

@@ -19,6 +19,7 @@ from .catalogue import AgentSpec, load_agent
 from .config import get_settings
 from .facts import extract_facts
 from .gateway import ModelGateway
+from .governance import manifest
 from .injection import scan as scan_injection
 from .phi import PhiTokenizer
 from .policy import get_policy_engine
@@ -66,6 +67,8 @@ class Runner:
         self.sops = SopIndex()
         self.gateway = ModelGateway(run_id=self.run_id)
         self.tokenizer = PhiTokenizer(vault=self.vault)
+        # fingerprint of every rule that governs this run (policy, catalogue, SOPs, prompt, model)
+        self.governance = manifest()
 
     def process(self, path: Path, document_id: str | None = None, correlation_id: str | None = None) -> DocResult:
         t0 = datetime.now(timezone.utc)
@@ -94,7 +97,8 @@ class Runner:
 
         facts = extract_facts(raw)
         audit("facts_extracted", correlation_id, self.run_id, document_id, **facts.as_dict())
-        ctx = RunContext(run_id=self.run_id, correlation_id=correlation_id, document_id=document_id, facts=facts)
+        ctx = RunContext(run_id=self.run_id, correlation_id=correlation_id, document_id=document_id, facts=facts,
+                         governance_version=self.governance["version"])
         executor = ToolExecutor(self.agent, self.policy, self.vault, self.sops, ctx)
 
         if tok.fail_closed:
@@ -155,6 +159,7 @@ class Runner:
             "provider": s.llm_provider, "model": s.llm_model,
             "mock_persona": s.mock_persona if s.llm_provider == "mock" else None,
             "policy_engine": self.policy.name,
+            "governance": self.governance,
             "results": [asdict(r) for r in results],
         }
         path = s.results_dir / f"{self.run_id}.json"

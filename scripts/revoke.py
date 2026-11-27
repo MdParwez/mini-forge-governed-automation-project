@@ -1,12 +1,16 @@
 """Consent revocation: destroy one letter's vault entries and prove its tokens no longer resolve.
 
-    python revoke.py --document DOC-004          # every correlation (run) of that letter
-    python revoke.py --correlation-id corr-...   # one specific processing of a letter
+    python scripts/revoke.py --document DOC-004          # every correlation (run) of that letter
+    python scripts/revoke.py --correlation-id corr-...   # one specific processing of a letter
 """
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+# scripts/ live one level below the project root; make `import miniforge` work from anywhere
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 def main(argv=None) -> int:

@@ -74,7 +74,8 @@ def main(argv=None) -> int:
     audit("run_started", None, runner.run_id, None, agent=runner.agent.name, provider=s.llm_provider,
           model=s.llm_model, policy_engine=runner.policy.name, documents=len(files),
           limits={"max_steps": runner.agent.max_steps, "max_tokens_per_run": runner.agent.max_tokens_per_run,
-                  "max_cost_usd_per_run": runner.agent.max_cost_usd_per_run})
+                  "max_cost_usd_per_run": runner.agent.max_cost_usd_per_run},
+          governance=runner.governance)
 
     mode = s.llm_provider + (f" ({s.mock_persona} persona - offline, no API key)" if s.llm_provider == "mock" else "")
     console.print(Panel.fit(

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { api, getToken, setToken, type RunStatus, type Summary, type Upload, type WhoAmI } from "./api";
+import { api, getToken, setToken, type ReviewItem, type RunStatus, type Summary, type Upload, type WhoAmI } from "./api";
 
 type Store = {
   auth: WhoAmI | null;
@@ -16,6 +16,8 @@ type Store = {
   startRun: () => Promise<void>;
   uploads: Upload[];
   refreshUploads: () => Promise<void>;
+  reviews: ReviewItem[];
+  refreshReviews: () => Promise<void>;
 };
 
 const Ctx = createContext<Store | null>(null);
@@ -28,17 +30,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [runStatus, setRunStatus] = useState<RunStatus>({ state: "idle" });
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const timer = useRef<number>();
   const prevState = useRef<RunStatus["state"]>("idle");
 
+  const refreshReviews = useCallback(async () => {
+    setReviews(await api<ReviewItem[]>("/api/reviews").catch(() => [] as ReviewItem[]));
+  }, []);
+
   const reload = useCallback(async () => {
     try {
+      refreshReviews();
       setSummary(await api<Summary>("/api/summary"));
       setLoadError(null);
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, []);
+  }, [refreshReviews]);
 
   const poll = useCallback(async () => {
     window.clearTimeout(timer.current);
@@ -58,7 +66,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const u = await api<Upload[]>("/api/uploads").catch(() => [] as Upload[]);
     setUploads(u);
     if (u.some((x) => x.status === "queued" || x.status === "processing")) window.setTimeout(refreshUploads, 1500);
-  }, []);
+    else refreshReviews(); // a finished upload may have joined the review queue
+  }, [refreshReviews]);
 
   const startRun = useCallback(async () => {
     try {
@@ -127,7 +136,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const running = runStatus.state === "running" || runStatus.state === "starting";
   return (
     <Ctx.Provider
-      value={{ auth, authChecked, canOperate: !!auth?.can_operate, signIn, signOut, summary, loadError, reload, runStatus, running, startRun, uploads, refreshUploads }}
+      value={{ auth, authChecked, canOperate: !!auth?.can_operate, signIn, signOut, summary, loadError, reload, runStatus, running, startRun, uploads, refreshUploads, reviews, refreshReviews }}
     >
       {children}
     </Ctx.Provider>

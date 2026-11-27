@@ -3,11 +3,10 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
 
-// Follow the operating system's light / dark preference (same token sets as TIM's .dark class).
-const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const applyTheme = () => document.documentElement.classList.toggle("dark", dark.matches);
+// Light / dark: follows the operating system unless the user picked one in the header (same token sets as TIM's .dark class).
+import { applyTheme } from "./lib/theme";
 applyTheme();
-dark.addEventListener("change", applyTheme);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

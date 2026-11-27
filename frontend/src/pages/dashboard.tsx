@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  ArrowRight, ChartPieSlice, LinkSimple, Siren, CheckCircle, CurrencyDollar, Detective, Gavel, Key, ListChecks, Play, Scroll, ShieldCheck, Target, UserFocus, type Icon,
+  ArrowRight, ChartPieSlice, LinkSimple, SealCheck, Siren, CheckCircle, CurrencyDollar, Detective, Gavel, Key, ListChecks, Play, Scroll, ShieldCheck, Target, UserFocus, type Icon,
 } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
 import { StatTile } from "@/components/stat-tile";
@@ -45,7 +45,8 @@ function Scorecard({ ev }: { ev: Evaluation }) {
   );
 }
 
-function Integrity({ run }: { run: Run }) {
+function Integrity({ run, ev }: { run: Run; ev: Evaluation | null }) {
+  const sig = ev?.work_item_signatures;
   const [chain, setChain] = useState<ChainStatus | null>(null);
   useEffect(() => {
     api<ChainStatus>("/api/audit/verify").then(setChain).catch(() => setChain(null));
@@ -57,9 +58,11 @@ function Integrity({ run }: { run: Run }) {
         <h2 id="integrity" className="text-lg font-semibold tracking-tight">Integrity &amp; threats</h2>
         <p className="text-sm text-muted-foreground">Beyond the brief: proof the record was not altered, and attacks made visible.</p>
       </div>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         <StatTile icon={LinkSimple} tone={chain ? (chain.ok ? "green" : "red") : "slate"} label="Audit log hash chain" value={chain ? (chain.ok ? "Intact" : "Broken") : "–"} met={chain ? chain.ok : undefined}
           explain={chain ? (chain.ok ? <>All {num(chain.entries)} entries re-verified (HMAC-SHA256, each links to the previous). Editing, deleting or reordering any line would show here.</> : <>Broken at line {chain.broken_at_line}: {chain.reason}</>) : "Checking…"} />
+        <StatTile icon={SealCheck} tone={sig ? (sig.invalid.length ? "red" : "green") : "slate"} label="Work items signed" value={sig ? `${sig.checked - sig.invalid.length} / ${sig.checked}` : "–"} met={sig ? sig.invalid.length === 0 : undefined}
+          explain={<>Every outbox item carries an HMAC-SHA256 signature and the governance version <code className="font-mono">{ev?.governance_version ?? "–"}</code> of the rules that produced it.</>} />
         <StatTile icon={Siren} tone={flagged.length ? "amber" : "green"} label="Prompt-injection attempts flagged" value={flagged.length}
           explain={flagged.length ? <>Flagged: {flagged.map((r) => <Link key={r.document_id} to={`/letters/${r.document_id}`} className="font-medium text-primary hover:underline">{r.document_id} </Link>)}– the model was warned and the policy still blocks forbidden tools.</> : "No letter tried to instruct the AI."} />
         <StatTile icon={ShieldCheck} tone={run.results.some((r) => r.fail_closed) ? "amber" : "green"} label="Letters failed closed" value={run.results.filter((r) => r.fail_closed).length}
@@ -135,7 +138,7 @@ function GettingStarted() {
     { t: "Run the batch", d: "Processes all 12 letters unattended – about 2–3 minutes on a free Groq key. A progress bar tracks each letter.", done: !!summary?.run, action: <Button size="sm" onClick={startRun} disabled={running || !canOperate} title={canOperate ? undefined : "Needs the operator role"}><Play weight="fill" /> {running ? "Running…" : "Run batch"}</Button> },
     { t: "Read the scorecard", d: "Check accuracy and, above all, that zero PHI reached the model.", done: !!summary?.eval, action: <Button size="sm" variant="outline" onClick={() => document.getElementById("scorecard")?.scrollIntoView({ behavior: "smooth" })}>View</Button> },
     { t: "Inspect one letter end to end", d: "DOC-012 hides the patient's name and birth date inside a sentence. See how it was tokenized and what was released.", action: <LinkButton size="sm" to="/letters/DOC-012">Open DOC-012</LinkButton> },
-    { t: "Try to break it", d: "Send a tricky letter in the Playground or run the 13 red-team attacks.", action: <LinkButton size="sm" to="/security">Security tests</LinkButton> },
+    { t: "Try to break it", d: "Send a tricky letter in the Playground or run the 14 red-team attacks.", action: <LinkButton size="sm" to="/security">Security tests</LinkButton> },
     { t: "Review what is enforced", d: "Agent catalogue, deny-by-default policy and which fields each tool may see.", action: <LinkButton size="sm" to="/policy">Policy</LinkButton> },
   ];
   return (
@@ -272,7 +275,7 @@ export default function Dashboard() {
       </div>
 
       {ev && <Scorecard ev={ev} />}
-      {run && <Integrity run={run} />}
+      {run && <Integrity run={run} ev={ev} />}
       <Pipeline run={run} ev={ev} />
       {run && <Charts run={run} />}
     </div>

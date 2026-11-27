@@ -1,7 +1,7 @@
 """Verify the tamper-evident audit log.
 
-    python verify_audit.py              # check logs/audit.jsonl
-    python verify_audit.py --demo       # copy the log, edit one entry in the copy, show it is detected
+    python scripts/verify_audit.py              # check logs/audit.jsonl
+    python scripts/verify_audit.py --demo       # copy the log, edit one entry in the copy, show it is detected
 
 Every audit line carries seq, prev_hash and an HMAC-SHA256 over (prev_hash + the entry). Changing,
 deleting, inserting or reordering any line breaks the chain at that point.
@@ -14,6 +14,9 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+
+# scripts/ live one level below the project root; make `import miniforge` work from anywhere
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 def main(argv=None) -> int:

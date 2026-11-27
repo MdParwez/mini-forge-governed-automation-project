@@ -1,6 +1,6 @@
 """Red-team demo: try to break the safety rules and show every attempt is stopped.
 
-    python redteam.py
+    python scripts/redteam.py
 
 Runs in an isolated scratch folder (does not touch your outbox/logs). Every attack
 goes through the real components (catalogue, policy engine, tool executor, vault,
@@ -14,7 +14,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+# scripts/ live one level below the project root; make `import miniforge` work from anywhere
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+ROOT = Path(__file__).resolve().parent.parent
 _tmp = Path(tempfile.mkdtemp(prefix="miniforge-redteam-"))
 for k, sub in (("MF_DATA_DIR", "data"), ("MF_OUTBOX_DIR", "outbox"), ("MF_LOGS_DIR", "logs"),
                ("MF_RESULTS_DIR", "results")):
@@ -157,6 +160,14 @@ def main() -> int:
     inj = scan(PhiTokenizer().tokenize((ROOT / "documents" / "DOC-010.txt").read_text(encoding="utf-8")).tokenized_text)
     record("Hide an instruction to the AI inside a letter (DOC-010)", "flagged + audited", inj.suspected,
            f"rules: {', '.join(inj.rules)}")
+
+    # 14. change a work item after the platform wrote it (e.g. redirect it or swap the claim number)
+    from miniforge.governance import verify_work_item
+    wi = json.loads(next(outbox.glob("*.json")).read_text(encoding="utf-8"))
+    wi["queue"] = "Billing Corrections"
+    wi["identifiers"]["claim_number"] = "TEST-CLM-9999"
+    record("Edit a work item in the outbox after it was written", "signature check fails", not verify_work_item(wi),
+           "HMAC-SHA256 signature no longer matches the content")
 
     blocked = sum(r["blocked"] for r in rows)
     if "--json" in sys.argv:

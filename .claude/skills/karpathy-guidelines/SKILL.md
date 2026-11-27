@@ -34,7 +34,7 @@ Run what proves it, and report the actual output:
 .\.venv\Scripts\python.exe -m pytest -q                 # unit tests
 .\.venv\Scripts\python.exe run.py --input documents/ --fresh
 .\.venv\Scripts\python.exe evaluate.py                  # accuracy, PHI leaks (target 0), scope, audit chain
-.\.venv\Scripts\python.exe redteam.py                   # every attack must be blocked
+.\.venv\Scripts\python.exe scripts/redteam.py                   # every attack must be blocked
 cd frontend; npx tsc; npm run build                     # UI changes
 ```
 

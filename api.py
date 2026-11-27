@@ -20,7 +20,9 @@ API:
     GET  /api/audit?run_id=               audit entries of a run (default: latest)
     POST /api/redteam                     run the 10 red-team checks (mock model, isolated folder)
     POST /api/revoke/{correlation_id}     consent revocation
-    GET  /api/whoami | /api/audit/verify
+    GET  /api/whoami | /api/audit/verify | /api/governance
+    POST /api/policy/simulate             what would the policy decide (nothing runs)
+    GET  /api/reviews | POST /api/reviews/{correlation_id}   human review queue (operator decides)
     GET  /health                          public liveness check
 
 Every route except / , /assets and /health needs a bearer token (Authorization: Bearer <token>):
@@ -51,6 +53,12 @@ from miniforge.phi import PhiTokenizer
 from miniforge.pipeline import Runner
 from miniforge.sop_index import SopIndex
 from miniforge.vault import Vault
+from miniforge.catalogue import load_agent
+from miniforge.facts import LetterFacts
+from miniforge.governance import diff as governance_diff, manifest, verify_work_item
+from miniforge.policy import YamlPolicyEngine, CedarPolicyEngine, get_policy_engine
+from miniforge.tools import RunContext, ToolExecutor, trusted_facts_guard
+from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "web" / "dist"
@@ -148,7 +156,8 @@ def _run_batch() -> None:
             _batch.update(state="running", run_id=r.run_id, total=len(files), done=0, current=None,
                           started=time.time(), finished=[])
             audit("run_started", None, r.run_id, None, agent=r.agent.name, provider=s.llm_provider,
-                  model=s.llm_model, policy_engine=r.policy.name, documents=len(files), source="dashboard", actor_role="operator")
+                  model=s.llm_model, policy_engine=r.policy.name, documents=len(files), source="dashboard", actor_role="operator",
+                  governance=r.governance)
             results = []
             for f in files:
                 _batch["current"] = f.stem
@@ -226,10 +235,10 @@ def trace(key: str, role: str = VIEWER):
     events = [{k: v for k, v in e.items() if k not in ("run_id", "correlation_id", "document_id")}
               for e in _jsonl(s.audit_path) if e.get("correlation_id") == corr]
     outbox = []
-    for rel in res["outbox_files"]:
-        p = Path(rel) if Path(rel).is_absolute() else ROOT / rel
-        if p.exists():
-            outbox.append(json.loads(p.read_text(encoding="utf-8")))
+    for p in sorted(s.outbox_dir.glob(f"*__{corr}-*.json")):  # agent and human work items of this letter
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        rec["signature_valid"] = verify_work_item(rec)
+        outbox.append(rec)
 
     # Raw text only for letters from documents/ (uploads are deleted after tokenization).
     raw = None
@@ -288,7 +297,7 @@ def config(role: str = VIEWER):
 @app.post("/api/redteam")
 def redteam(role: str = OPERATOR):
     env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MODEL": "mock-triage-1", "PYTHONIOENCODING": "utf-8"}
-    p = subprocess.run([sys.executable, str(ROOT / "redteam.py"), "--json"], cwd=ROOT, env=env,
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / "redteam.py"), "--json"], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=180)
     try:
         return json.loads(p.stdout.strip().splitlines()[-1])
@@ -326,6 +335,133 @@ def health():
     return {"ok": True, "auth": "bearer token (viewer / operator)"}
 
 
+@app.get("/api/governance")
+def governance(role: str = VIEWER):
+    """The rules in force now vs. the rules the latest run used (config drift)."""
+    current = manifest()
+    latest = get_settings().results_dir / "latest.json"
+    used = json.loads(latest.read_text(encoding="utf-8")).get("governance") if latest.exists() else None
+    return {"current": current, "latest_run": used, "drift": governance_diff(used, current)}
+
+
+class Simulation(BaseModel):
+    tool: str = Field(max_length=64)
+    category: str | None = Field(default=None, max_length=64)
+    billed_amount: float | None = Field(default=None, ge=0, le=10_000_000)
+    carc: str | None = Field(default=None, max_length=8)
+
+
+@app.post("/api/policy/simulate")
+def simulate(q: Simulation, role: str = VIEWER):
+    """What would the policy decide? Same engines and trusted-facts guard as a real tool call; nothing runs."""
+    agent = load_agent("denial_triage")
+    ctx = {"category": q.category, "billed_amount": q.billed_amount, "carc": q.carc}
+    guard = trusted_facts_guard(q.category, q.carc, SopIndex())  # same function the executor uses
+    out = {}
+    for engine in (YamlPolicyEngine(), CedarPolicyEngine()):
+        d = engine.evaluate(agent.allowed_tools, q.tool, ctx)
+        if d.allowed and guard:
+            d.allowed, d.reason, d.detokenize = False, f"trusted-facts guard: {guard}", []
+        out[engine.name] = {"allowed": d.allowed, "reason": d.reason, "release": d.detokenize}
+    return out
+
+
+# ------------------------------------------------------------------ human review queue
+class ReviewDecision(BaseModel):
+    action: str = Field(max_length=64)
+    note: str = Field(min_length=3, max_length=500)
+
+
+def _reviews_path() -> Path:
+    return get_settings().results_dir / "reviews.json"
+
+
+def _load_reviews() -> dict:
+    p = _reviews_path()
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def _flagged() -> list[dict]:
+    """Letters waiting for a person: the latest run's human-review letters plus uploads."""
+    items = []
+    latest = get_settings().results_dir / "latest.json"
+    if latest.exists():
+        items += [r for r in json.loads(latest.read_text(encoding="utf-8"))["results"] if r["human_review"]]
+    items += [u["full"] for u in _status.values() if u.get("full", {}).get("human_review")]
+    return items
+
+
+@app.get("/api/reviews")
+def reviews(role: str = VIEWER):
+    decided = _load_reviews()
+    out = []
+    for r in _flagged():
+        reason = None
+        flag = sorted(get_settings().outbox_dir.glob(f"*__{r['correlation_id']}-*flag_for_human_review.json"))
+        if flag:
+            reason = json.loads(flag[0].read_text(encoding="utf-8"))["payload"].get("reason")
+        out.append({"document_id": r["document_id"], "correlation_id": r["correlation_id"], "category": r["category"],
+                    "recommended_action": r["action"], "fail_closed": r["fail_closed"], "reason": reason,
+                    "decision": decided.get(r["correlation_id"])})
+    return out
+
+
+def _phi_in_note(note: str, correlation_id: str) -> bool:
+    """A reviewer's free text must not carry PHI into the audit log or work item."""
+    vault = Vault()
+    try:
+        values = [e.value.lower() for e in vault.entries(correlation_id)]
+    finally:
+        vault.close()
+    if any(v and v in note.lower() for v in values):
+        return True
+    return bool(PhiTokenizer().tokenize(note).tokens)  # dates, IDs, phones, e-mails, cue-word names
+
+
+@app.post("/api/reviews/{correlation_id}")
+def decide(correlation_id: str, body: ReviewDecision, role: str = OPERATOR):
+    """A person decides a flagged letter. The decision goes through the SAME policy check and scoped
+    de-tokenization as the agent's actions, produces a signed work item and is audited."""
+    queues = load_policies_config().get("work_queues") or {}
+    if body.action not in queues or body.action == "human_review":
+        raise HTTPException(422, f"action must be one of {[a for a in queues if a != 'human_review']}")
+    item = next((r for r in _flagged() if r["correlation_id"] == correlation_id), None)
+    if not item:
+        raise HTTPException(404, "not a letter waiting for human review")
+    decided = _load_reviews()
+    if correlation_id in decided:
+        raise HTTPException(409, "this letter was already decided")
+    if _phi_in_note(body.note, correlation_id):
+        audit("human_review_rejected", correlation_id, None, item["document_id"], reason="note looked like it contained PHI")
+        raise HTTPException(422, "the note looks like it contains patient identifiers - describe the decision without them")
+    sop = next((x for x in SopIndex().indexed if x.action == body.action), None)
+    events = [e for e in _jsonl(get_settings().audit_path) if e.get("correlation_id") == correlation_id]
+    f = next((e for e in events if e["event"] == "facts_extracted"), {})
+    facts = LetterFacts(billed_amount=f.get("billed_amount"), carc=f.get("carc"), payer=f.get("payer"),
+                        readability=f.get("readability", 0.0), reason_text_chars=f.get("reason_text_chars", 0))
+    gov = manifest()
+    ctx = RunContext(run_id=f"review-{correlation_id}", correlation_id=correlation_id, document_id=item["document_id"],
+                     facts=facts, governance_version=gov["version"],
+                     seq=max([e.get("seq", 0) for e in events if e["event"] == "tool_requested"] + [0]) + 10)
+    if sop:
+        ctx.retrieved_sops.add(sop.sop_id)  # the reviewer decides against this approved SOP
+    executor = ToolExecutor(load_agent("denial_triage"), get_policy_engine(), Vault(), SopIndex(), ctx)
+    result = executor.execute("route_to_work_queue", {
+        "action": body.action, "category": sop.category if sop else "unknown", "sop_id": sop.sop_id if sop else "SOP-199",
+        "reason": f"Human reviewer decision: {body.note}"}, actor="human")
+    if result["status"] != "ok":
+        audit("human_review_rejected", correlation_id, None, item["document_id"], reason=result.get("reason") or result.get("error"))
+        raise HTTPException(422, f"the policy did not allow this decision: {result.get('reason') or result.get('error')}")
+    record = {"action": body.action, "queue": result["queue"], "note": body.note, "actor_role": role,
+              "decided_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "work_item_id": result["work_item_id"],
+              "agent_recommended": item["action"], "agreed_with_agent": body.action == item["action"],
+              "governance_version": gov["version"]}
+    decided[correlation_id] = record
+    _reviews_path().write_text(json.dumps(decided, indent=2), encoding="utf-8")
+    audit("human_review_decision", correlation_id, None, item["document_id"], **record)
+    return record
+
+
 @app.get("/api/whoami")
 def whoami(role: str = VIEWER):
     from miniforge.access import require_token
@@ -342,6 +478,14 @@ def audit_verify(role: str = VIEWER):
 # ------------------------------------------------------------------ React app
 if (DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    from fastapi.responses import Response
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#2f5bd3"/>'
+           '<path d="M16 7l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9v-6z" fill="none" stroke="#fff" stroke-width="2.2"/></svg>')
+    return Response(svg, media_type="image/svg+xml")
 
 
 @app.get("/")

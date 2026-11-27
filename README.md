@@ -10,6 +10,24 @@ together by a correlation ID.
 Everything is **free**: it runs fully offline with a built-in mock model (no API key), and can switch to
 free-tier LLMs (Groq, Google AI Studio) or a local model (Ollama) by editing `.env`.
 
+**Demo video (3–5 min):** _link to be added_
+
+### Submission checklist
+
+| Asked for | Where |
+|---|---|
+| Runs on localhost, step by step | [1. Run it on localhost](#1-run-it-on-localhost-step-by-step) – Python only, no paid service, no API key needed |
+| Architecture diagram / description | [2. Architecture](#2-architecture) |
+| How PHI stays away from the model | [3. How PHI stays away from the model](#3-how-phi-stays-away-from-the-model) |
+| Evaluation results, incl. **PHI leak count** | [Results table below](#results) and [5. Evaluation](#5-evaluation-results-and-failures-explained) – **0 leaks** |
+| Total LLM cost of one full run | **$0.00** (free tier); $0.0062 at Claude Haiku 5.5 list price – [results](#results) |
+| AI usage: tools, key prompts, what went wrong, hours | [11. AI usage](#11-ai-usage) |
+| All must-haves of the brief | batch runner, PHI tokenization + fail closed, model gateway, catalogue agent with 4 tools, SOP search, policy check, scoped de-tokenization, audit log, evaluation – see sections 1–5 |
+| Bonus items | all of them – [6. Bonus features](#6-bonus-features) |
+| No API keys committed | `.env` is git-ignored; [.env.example](.env.example) is provided |
+
+<a id="results"></a>
+
 ```
 python run.py --input documents/      # 12 letters -> outbox/, logs/audit.jsonl
 python evaluate.py                    # accuracy, PHI leak scan, policy denials, cost
@@ -27,7 +45,7 @@ python evaluate.py                    # accuracy, PHI leak scan, policy denials,
 | **Total LLM cost of one full run** | **$0.00** (free tier); $0.0061 at Claude Haiku 5.5 list price | $0.00; $0.0050 at list price |
 | Wall-clock for 12 letters | 149 s (free-tier rate limits) | 3 s |
 
-Also: 73 unit tests pass, `python redteam.py` blocks 13 / 13 attacks, and the audit log is a verified HMAC hash chain ([beyond the brief](#beyond-the-brief-security-hardening)).
+Also: 79 unit tests pass, `python scripts/redteam.py` blocks 14 / 14 attacks, and the audit log is a verified HMAC hash chain ([beyond the brief](#7-beyond-the-brief-security-and-governance)).
 
 > **About the two columns.** The mock is a rule-based stand-in for an LLM. It receives exactly the same
 > tokenized messages through the same gateway and acts only through the same policy-checked tools, so
@@ -38,11 +56,18 @@ Also: 73 unit tests pass, `python redteam.py` blocks 13 / 13 attacks, and the au
 > working as designed. The client now waits and retries on rate limits, and the clean run above had none.
 > The **final run of the day** (after many full runs on the same free key) scored 11/12: Groq kept returning 429
 > on DOC-012 through all 8 retries (~9 min), so that letter went to human review – again 0 leaks, nothing routed wrongly.
-> Two clean runs on separate keys scored 12/12.
+> Two clean runs on separate keys scored 12/12, and the latest run (next day, with signed work items and the
+> governance version, `27f966e79abd`) scored 12/12 again: 0 leaks, 14/14 signatures valid, audit chain intact.
 
 **See it in a browser:** `uvicorn api:app --port 8765`, then open **http://localhost:8765** for the React
 dashboard ([section 6](#dashboard-react)). It explains each stage of the pipeline, shows the scorecard, and
 lets you inspect any letter end to end, send your own letters and run the red-team attacks.
+
+| Dashboard | PHI protection (raw letter vs. what the model saw) |
+|---|---|
+| ![Dashboard](docs/screenshots/01-dashboard.jpg) | ![PHI protection](docs/screenshots/02-phi-protection.jpg) |
+| **Signed work items – the model asked for the DOB, it stayed a token** | **Human review queue** |
+| ![Signed work items](docs/screenshots/03-signed-work-items.jpg) | ![Review queue](docs/screenshots/04-review-queue.jpg) |
 
 ---
 
@@ -53,9 +78,11 @@ lets you inspect any letter end to end, send your own letters and run the red-te
 4. [Agent, tools, policy and audit](#4-agent-tools-policy-and-audit)
 5. [Evaluation results and failures explained](#5-evaluation-results-and-failures-explained)
 6. [Bonus features](#6-bonus-features)
-7. [Design decisions and trade-offs](#7-design-decisions-and-trade-offs)
-8. [Project layout](#8-project-layout)
-9. [AI usage](#9-ai-usage)
+7. [Beyond the brief: security and governance](#7-beyond-the-brief-security-and-governance)
+8. [What this project uses](#8-what-this-project-uses)
+9. [Design decisions and trade-offs](#9-design-decisions-and-trade-offs)
+10. [Project layout](#10-project-layout)
+11. [AI usage](#11-ai-usage)
 
 ---
 
@@ -104,16 +131,16 @@ What you get:
 Other commands:
 
 ```powershell
-python trace.py DOC-012                                    # one letter: what the model saw, every step, outbox items
+python scripts/trace.py DOC-012                                    # one letter: what the model saw, every step, outbox items
 python run.py --input documents/ --fresh --persona naive   # model that obeys the injected instruction in DOC-010
 python run.py --input documents/ --fresh --engine cedar    # Cedar policy engine instead of YAML
 python run.py --agent rogue_agent                          # refused: not in the catalogue (exit code 2)
-python redteam.py                                          # 13 attacks, all must be blocked
-python verify_audit.py --demo                              # verify the audit hash chain; tamper with a copy to show detection
-python revoke.py --document DOC-004                        # consent revocation
-python -m pytest -q                                        # 73 unit tests
+python scripts/redteam.py                                          # 14 attacks, all must be blocked
+python scripts/verify_audit.py --demo                              # verify the audit hash chain; tamper with a copy to show detection
+python scripts/revoke.py --document DOC-004                        # consent revocation
+python -m pytest -q                                        # 79 unit tests
 uvicorn api:app --port 8765                                # dashboard + upload API -> http://localhost:8765
-.\demo.ps1                                                 # everything above in order (used for the recording)
+.\scripts\demo.ps1                                                 # everything above in order (used for the recording)
 ```
 
 ### Run with a real (free) LLM
@@ -236,7 +263,7 @@ the policy.
 **Trusted-facts guard.** The category is a model claim, and policy conditions depend on it. If code
 found a reason code (CARC) in the letter, the claimed category must match the SOP for that code.
 Otherwise the call is denied. This stops a model from relabelling a $640 timely-filing letter as
-"medical necessity" to unlock `draft_appeal` and the patient-name release (`redteam.py` attack #5).
+"medical necessity" to unlock `draft_appeal` and the patient-name release (`scripts/redteam.py` attack #5).
 
 **Limits** (`config/agents.yaml`), enforced by the gateway before and after every call: `max_steps: 8`,
 `max_tokens_per_run: 20000`, `max_cost_usd_per_run: 0.05`. "Run" means one letter. Free models cost
@@ -314,12 +341,12 @@ $0.0004 per letter, far under the $0.05 per-letter cap. Prices live in `config/p
 | **Cedar policy** (cedarpy) | ✅ | `policies/denial_triage.cedar`, `--engine cedar`. A parity test checks YAML and Cedar give the same decision on 252 combinations of tool × category × amount × catalogue |
 | **Microsoft Presidio** | ✅ optional | extra PERSON detector (`PHI_NER=auto` uses it if installed) |
 | **LiteLLM proxy in docker-compose** | ✅ provided | `docker-compose.yml` + `litellm_config.yaml` route to Groq → Gemini → local Ollama. Config validated with `docker compose config`; not used in the recorded run (mock) |
-| **Consent revocation** | ✅ | `python revoke.py --document DOC-004` deletes the vault rows, shows each token going from *resolves* to **UNRESOLVABLE**, writes a `consent_revoked` audit entry, and lists outbox items already released downstream (those must be purged by the receiving systems) |
+| **Consent revocation** | ✅ | `python scripts/revoke.py --document DOC-004` deletes the vault rows, shows each token going from *resolves* to **UNRESOLVABLE**, writes a `consent_revoked` audit entry, and lists outbox items already released downstream (those must be purged by the receiving systems) |
 | **FastAPI endpoint** | ✅ | `uvicorn api:app --port 8765`; `POST /letters` (file upload) returns the **correlation ID** at once and processes in the background; `GET /letters/{correlation_id}` returns the outcome. The uploaded raw file is deleted after tokenization |
-| **Unit tests** | ✅ 73 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
+| **Unit tests** | ✅ 79 | `tests/`: tokenization and fail-closed, vault encryption/scoping/revocation, policy (both engines), catalogue, gateway limits and tripwire, scoped de-tokenization, end-to-end batch vs labels, provider adapters (offline HTTP mock) |
 | Extra: React dashboard | ✅ | `uvicorn api:app --port 8765` → http://localhost:8765 (see below) |
-| Extra: red-team script | ✅ | `python redteam.py`: 13 attacks through the real components, all blocked |
-| Extra: per-letter trace | ✅ | `python trace.py DOC-012` |
+| Extra: red-team script | ✅ | `python scripts/redteam.py`: 14 attacks through the real components, all blocked |
+| Extra: per-letter trace | ✅ | `python scripts/trace.py DOC-012` |
 
 <a id="dashboard-react"></a>
 ### Dashboard (React)
@@ -345,8 +372,9 @@ To change it: `cd frontend; npm install; npm run dev` (hot reload on :5173, API 
 | **Letters** | Filter tiles (all / routed / human review / mismatches), search, and a data table with outcome, SOP, tools, steps, tokens, cost and the comparison with `labels.json` |
 | **Letter detail** | *Summary & journey* (the decision in one sentence, comparison with the label, every audited step in plain words, **consent revocation**); *PHI protection* (the raw letter with PHI highlighted by field **next to** exactly what the model received, plus a matrix of which real values each work item got); *Agent steps* (the real model ↔ tool conversation with SOP hit scores and the policy verdict on each call); *Work items*; *Audit log* |
 | **Playground** | 6 sample letters, each testing one safety rule (routine, name hidden in a sentence, prompt injection, over-$5,000 appeal, no patient field → fail closed, garbled OCR name → fail closed), an editor and drag-and-drop upload, each with the expected outcome |
-| **Security tests** | Runs the 10 red-team attacks in the page, plus the 9 PHI defence layers in order |
-| **Policy & catalogue** | The agent catalogue and limits, the policy as a tool × field release matrix, the work-queue mapping, the SOP library (approved vs. excluded), model and reference price |
+| **Review queue** | Letters waiting for a person, with why they were flagged and the agent's recommendation; a reviewer chooses the final action (policy-checked, PHI-screened note, signed, audited); agreement-with-agent count |
+| **Security tests** | Runs the 14 red-team attacks in the page, plus the 9 PHI defence layers in order |
+| **Policy & catalogue** | The **governance version** with per-component hashes and drift warning, the **policy simulator** (YAML vs. Cedar verdicts), the agent catalogue and limits, the policy as a tool × field release matrix, the work-queue mapping, the SOP library (approved vs. excluded) |
 | **Audit log** | Every audit entry of the latest run, filterable by area (PHI, model, policy, tools, lifecycle) and searchable, linked to each letter |
 
 **Run batch** in the header processes all 12 letters in the background, with a live progress strip;
@@ -363,9 +391,9 @@ curl.exe http://localhost:8765/letters/corr-20261126T101657-bfb80e
 
 ---
 
-## Beyond the brief: security hardening
+## 7. Beyond the brief: security and governance
 
-Three controls that go past the brief, each answering a question a security reviewer would ask.
+Controls that go past the brief, each answering a question a security or compliance reviewer would ask.
 
 ### 1. Tamper-evident audit log – *"Could someone edit the log afterwards?"*
 Every line of `logs/audit.jsonl` carries `seq`, `prev_hash` and
@@ -376,7 +404,7 @@ chain to hide an edit. A cross-process file lock keeps the chain correct when th
 write at the same time.
 
 ```powershell
-python verify_audit.py --demo   # "Audit chain intact - N entries"; then edits/deletes a line in a COPY and shows both are detected
+python scripts/verify_audit.py --demo   # "Audit chain intact - N entries"; then edits/deletes a line in a COPY and shows both are detected
 ```
 
 The evaluator re-verifies the chain (and fails if it's broken). The Dashboard and the Audit log page show the
@@ -421,11 +449,44 @@ What it enforces:
   never the token).
 - **A public `/health`** that reveals nothing about runs or data.
 
-These three are covered by 10 tests in `tests/test_security.py` (including local vs. strict mode) and by red-team attacks 11–13.
+### 4. Governance version – *"Which rules made this decision?"*
+[miniforge/governance.py](miniforge/governance.py) fingerprints everything that governs a decision:
+- the agent catalogue;
+- the YAML and Cedar policy;
+- every SOP file;
+- the agent's system prompt;
+- the model settings.
+
+These combine into one short **governance version** (SHA-256), stamped on every run, `run_started` audit entry
+and work item. The Policy page shows each component's hash and warns when the config has **drifted** since the
+latest run, so decisions are never silently made under changed rules.
+
+### 5. Signed work items – *"Was this output changed after the platform wrote it?"*
+Every outbox JSON carries an HMAC-SHA256 `signature` (key `OUTBOX_SIGNING_KEY` or `data/outbox.key`), so the
+receiving queue can verify origin and integrity. The evaluator re-verifies every work item, and the dashboard
+shows *Signed · verified* on each one. Red-team attack 14 edits a work item and checks that the signature fails.
+
+### 6. Human review queue – *"What happens to the letters the agent can't decide?"*
+Flagged letters (over-limit appeals, unreadable scans, fail-closed letters) appear on the **Review queue** page.
+A reviewer picks the final action and writes a reason. Humans are governed too:
+- the decision runs through the **same `ToolExecutor`**: catalogue, deny-by-default policy, trusted-facts guard,
+  scoped de-tokenization and a signed work item marked `issued_by: human`;
+- forbidden actions are refused;
+- the reviewer's note is **screened for PHI** (vault values of that letter, dates, IDs, names) and refused if it
+  contains any;
+- every decision is audited (`human_review_decision`) with role, governance version and whether it agreed with
+  the agent.
+
+### 7. Policy simulator
+The Policy page asks the real YAML and Cedar engines (plus the trusted-facts guard) *"would this be allowed?"*
+for any tool, category, amount and reason code, without running anything (`POST /api/policy/simulate`).
+
+These controls are covered by `tests/test_security.py` and `tests/test_governance.py` (16 tests) and by
+red-team attacks 11–14.
 
 ---
 
-## What this project uses
+## 8. What this project uses
 
 | Area | What is used | Where |
 |---|---|---|
@@ -439,12 +500,12 @@ These three are covered by 10 tests in `tests/test_security.py` (including local
 | Storage | SQLite (vault), JSON-lines (audit, model log), JSON work items (outbox) | `data/`, `logs/`, `outbox/` |
 | API | **FastAPI** + Uvicorn, background tasks, role-based dependencies, security middleware | `api.py`, `access.py` |
 | Frontend | **React 18 + TypeScript + Vite**, **Tailwind CSS v4** (OKLCH tokens), shadcn-style components, Phosphor icons, Geist, **recharts**, React Router, sonner | `frontend/` |
-| Testing | **pytest** (73 tests), FastAPI TestClient, httpx MockTransport, red-team suite (13 attacks), evaluator with positive control | `tests/`, `redteam.py`, `evaluate.py` |
-| Ops | `.env` config, Docker Compose for a LiteLLM proxy, PowerShell demo script, Rich CLI output | `docker-compose.yml`, `demo.ps1` |
+| Testing | **pytest** (79 tests), FastAPI TestClient, httpx MockTransport, red-team suite (14 attacks), evaluator with positive control | `tests/`, `scripts/redteam.py`, `evaluate.py` |
+| Ops | `.env` config, Docker Compose for a LiteLLM proxy, PowerShell demo script, Rich CLI output | `docker-compose.yml`, `scripts/demo.ps1` |
 
 ---
 
-## 7. Design decisions and trade-offs
+## 9. Design decisions and trade-offs
 
 * **Fail closed on "cannot prove", not only on "found".** If the patient name cannot be located, we
   cannot show it was removed, so the letter is not sent. Fuzzy near-match detection catches OCR-garbled
@@ -472,72 +533,135 @@ These three are covered by 10 tests in `tests/test_security.py` (including local
 
 ---
 
-## 8. Project layout
+## 10. Project layout
 
 ```
-run.py            batch runner (CLI)                 evaluate.py   evaluation + leak scan + HTML report
-trace.py          one letter's journey               redteam.py    10 attack scenarios (--json for the UI)
-revoke.py         consent revocation                 api.py        FastAPI: dashboard + API on :8765
-verify_audit.py   verify the audit hash chain        miniforge/access.py     roles, tokens, security headers
-miniforge/injection.py   prompt-injection detector   miniforge/audit.py      JSONL audit, HMAC hash chain
-frontend/         React + TS + Tailwind v4 source    web/dist/     built dashboard (served by api.py)
-demo.ps1          full demo for the recording
-miniforge/
-  config.py       settings from .env, YAML loading   catalogue.py  agent catalogue
-  phi.py          detection, tokenization, residual check (fail closed)
-  vault.py        encrypted SQLite vault, scoped resolve, revoke
-  facts.py        trusted non-PHI facts (amount, CARC, readability)
-  sop_index.py    BM25 over approved SOPs            policy.py     YAML + Cedar engines
-  gateway.py      model gateway: limits, cost, tripwire, request log
-  agent.py        tool-calling loop + system prompt  tools.py      schemas, executor, scoped de-tokenization, outbox
-  pipeline.py     per-letter orchestration           audit.py      JSONL audit with PHI scrubber
-  providers/      mock.py, openai_compat.py (Groq/Gemini/Ollama/LiteLLM), anthropic_claude.py (Claude/Bedrock)
-config/           agents.yaml, policies.yaml (from the data pack), pricing.yaml
-policies/         denial_triage.cedar
-documents/ sops/ labels.json   data pack (fictional)
-tests/            73 pytest tests
+run.py              batch runner – python run.py --input documents/
+evaluate.py         evaluation: accuracy, PHI leak scan + self-check, signatures, audit chain, cost
+api.py              FastAPI: dashboard + API on :8765
+scripts/
+  trace.py          one letter's journey (what the model saw, every step, work items)
+  redteam.py        14 attack scenarios through the real components (--json for the UI)
+  revoke.py         consent revocation
+  verify_audit.py   verify the audit hash chain (--demo tampers with a copy)
+  demo.ps1          everything in order, for the screen recording
+miniforge/          the platform
+  phi.py            PHI detection, tokenization, residual check (fail closed)
+  vault.py          encrypted SQLite vault, scoped resolve, revoke
+  facts.py          trusted non-PHI facts parsed by code (amount, CARC, readability)
+  gateway.py        model gateway: limits, cost, PHI tripwire, request log
+  providers/        mock, OpenAI-compatible (Groq/Gemini/Ollama/LiteLLM), Anthropic (Claude/Bedrock)
+  agent.py          tool-calling loop + system prompt
+  tools.py          tool schemas, executor, trusted-facts guard, scoped de-tokenization, outbox
+  catalogue.py      agent catalogue           policy.py       YAML + Cedar engines
+  sop_index.py      BM25 over approved SOPs    injection.py    prompt-injection detector
+  audit.py          JSONL audit, HMAC hash chain, PHI scrubber
+  governance.py     governance version + work-item signatures
+  access.py         local/strict access modes, roles, security headers
+  pipeline.py       per-letter orchestration
+frontend/           dashboard source (React + TypeScript + Tailwind v4)
+web/dist/           built dashboard, served by api.py (no Node.js needed to run)
+config/             agents.yaml, policies.yaml (from the data pack), pricing.yaml
+policies/           denial_triage.cedar
+documents/ sops/ labels.json README_DATA.md     the data pack, unchanged (fictional)
+tests/              79 pytest tests
+docs/screenshots/   dashboard screenshots used in this README
+.claude/skills/     AI working rules used while building (see AI usage)
+docker-compose.yml, litellm_config.yaml         optional LiteLLM proxy
 ```
+
+Runtime output (git-ignored, recreated by every run): `outbox/`, `logs/`, `results/`, `reports/`, `data/`.
 
 ---
 
-## 9. AI usage
+## 11. AI usage
 
-**Tools used:** Claude Code (Anthropic's coding agent, model Claude Opus 5.5) in the Claude desktop app,
-for design, implementation, tests and this README. _(Add any other AI tools you used.)_
+### Tools
+- **Claude** – Anthropic's AI, used through **Claude Code** (the coding agent in the Claude desktop app, model
+  **Claude Opus 5.5**). It was used for the whole build:
+  - reading the brief and the data pack, and proposing the architecture;
+  - writing the Python platform, the Cedar policy, the React dashboard, the tests, the red-team suite and this
+    README;
+  - **running everything after each change**: tests, batch runs on the real Groq model, the evaluator,
+    red-team, and the dashboard in a built-in browser. It fixed what broke and reported results honestly.
+- The **product's own LLM** (the model inside Mini-Forge) is separate: `openai/gpt-oss-120b` on the Groq free
+  tier, with an offline mock for free, key-less runs.
 
-**How the AI was steered:** two project skills in `.claude/skills/` – `karpathy-guidelines` (state assumptions, surgical edits, verify with tests/eval/red-team before claiming done) and `ponytail` (smallest change that works, no speculative abstraction, review each diff for cuts) – plus a `CLAUDE.md` listing the invariants the agent must never break (PHI before model, gateway-only model calls, policy before every tool, audit chain).
+### Prompt enhancement
+The prompts given to Claude were short and often in Hinglish. Before writing any code, each one was turned
+into an **enhanced, explicit task specification**:
+- the assumptions stated;
+- the trade-offs listed, with a choice and a reason;
+- success criteria that can be checked (a test, an eval number, a red-team row);
+- the verification steps to run.
 
-**What it was used for:**
-* reading the brief and data pack and proposing the architecture (layers, fail-closed rules, scoped
-  de-tokenization);
-* writing the modules, the Cedar policy, the tests, the red-team script and the README;
-* running everything after each change and fixing what broke.
+The human approved or corrected that plan, and only then was code written. Example:
 
-**Key prompts:**
-1. The opening prompt, with the brief and the data-pack zip attached: *"understand this entire project
-   end to end and build in most amazing a way… cover all the things, use all the things free, don't use
-   anything paid"*.
-2. _(add your follow-up prompts here, e.g. the ones you use while reviewing, extending or testing with a
-   real free LLM)_
-3. _(…)_
+| Prompt as written | Enhanced specification Claude worked from |
+|---|---|
+| *"Check it, think, and make it better governed, more secure, and improve the UI."* | **Gaps found:** (1) no way to prove which policy/SOP/prompt version made a decision; (2) letters sent to human review just stop, with no accountable human decision; (3) work items can be edited after they are written; (4) no way to test the policy without running a letter. **Build:** a governance fingerprint stamped on every run and work item, with drift detection; a review queue where human decisions pass the *same* policy check and minimum-data release, with PHI-screened notes; HMAC-signed work items, checked by the evaluator and a new red-team attack; a policy simulator. **Done when:** all tests pass, a new red-team attack is blocked, the evaluator shows every signature valid, and the pages are checked in a browser. |
+
+The same pattern was applied to every prompt in the list below. It's why short instructions like *"remove the
+sign-in page"* became a design with a stated trade-off: local mode trusts only `127.0.0.1`, and strict mode
+keeps tokens for shared servers.
+
+### Skills integrated into the project
+Two **project skills** live in [`.claude/skills/`](.claude/skills/) and load automatically when Claude works
+in this repo. A [`CLAUDE.md`](CLAUDE.md) lists the invariants the agent must never break: PHI is tokenized
+before any model call, model calls go only through the gateway, the policy runs before every tool, the audit
+chain stays valid, and work items are signed.
+
+| Skill | What it makes the AI do | Where it changed the result |
+|---|---|---|
+| **[karpathy-guidelines](.claude/skills/karpathy-guidelines/SKILL.md)** – inspired by Andrej Karpathy's advice on working with LLM coding agents | **How to think:** state assumptions, surface trade-offs, make surgical edits, verify concretely (tests, eval, red-team, browser) before saying "done", report failures honestly | Checked the submission against a **fresh copy** of only the pushable files; reported the rate-limited **11/12** run instead of hiding it; listed the trade-off of local vs. strict access mode before building it; label every mock result as a *pipeline* result, not an accuracy claim |
+| **[ponytail](.claude/skills/ponytail/SKILL.md)** | **How much code:** the smallest change that works, no speculative abstraction or new dependency, a `ponytail review` after each feature – but never cutting validation, security, PHI safety or tests | `ponytail review` removed an unused parameter in `access.py` and found the policy simulator **duplicating** the trusted-facts guard, which became one shared function. New features reuse the existing `audit()`, `ToolExecutor` and UI components instead of adding layers |
+
+When the two conflict, **karpathy-guidelines wins on process** and **ponytail wins on code volume** once
+the plan is settled.
+
+### Key prompts
+In order; several were written in Hinglish and are shown here in English. Each was enhanced as described above.
+1. *"Understand this entire project end to end and build it in the most amazing way… cover all the things, use
+   only free things, nothing paid."* (with the brief and the data-pack zip attached) → the whole first version.
+2. *"Use the key from our ER project."* → the first real-LLM run on Groq. It revealed a retired model and
+   free-tier rate limits.
+3. *"Improve the UI, use React, make it amazing – with detail and descriptions so a user understands what is
+   going on and what to do."* → the guided dashboard (pipeline explainer, explained scorecard, letter inspector).
+4. *"Make the UI like an enterprise project, the way we build them."* → rebuilt on the team's stack and design
+   system (TypeScript, Tailwind v4, shadcn-style components, navy sidebar).
+5. *"Identify what they can ask in the interview, why they gave this project, and what unique and secure things
+   we can add."* → the tamper-evident audit log, prompt-injection detector and access control.
+6. *"Add the Karpathy guidelines and ponytail as skills in this project."* → `.claude/skills/` + `CLAUDE.md`.
+7. *"Remove the sign-in page, make it easy so anyone can use it."* → local mode by default, tokens only in
+   strict mode.
+8. *"Check it, think, and make it better governed, more secure, and improve the UI."* → governance version,
+   signed work items, human review queue, policy simulator.
+9. *"Check the submission requirements – is everything covered, are we ready to push?"* → this checklist,
+   folder clean-up, secret scan.
 
 Design directions the agent followed from that brief: prove PHI is gone before any model call and fail
 closed when that cannot be proven; add a positive control so "0 leaks" means something; attack the
-system through its real components (`redteam.py`).
+system through its real components (`scripts/redteam.py`).
 
-**What the AI got wrong, and how it was fixed:**
+### What the AI got wrong, and how it was fixed
 
 | Problem | How it was found | Fix |
 |---|---|---|
 | Random token suffixes like `[MEMBER_ID_120345]` could be matched by the "long digit run" detector, which would tokenize *inside* a token | code review during the tokenizer step | detectors skip any match that overlaps an existing token; the residual check strips tokens first; regression test `test_detectors_never_match_inside_tokens` |
 | Outbox paths crashed when the outbox folder was outside the project (`relative_to` error) | unit tests run with temp folders | `display_path()` helper |
 | On Windows, `run.py` crashed with `UnicodeEncodeError` when output was redirected (cp1252 cannot print the spinner) | running the batch with output piped | `miniforge/console.py` forces UTF-8 output; ASCII spinner |
-| A design gap: the model's `category` claim fed the `draft_appeal` policy, so a model could relabel a cheap timely-filing letter as medical necessity and get the patient name released | thinking through attacks for `redteam.py` | trusted-facts guard: the category must match the letter's CARC → SOP mapping |
+| A design gap: the model's `category` claim fed the `draft_appeal` policy, so a model could relabel a cheap timely-filing letter as medical necessity and get the patient name released | thinking through attacks for `scripts/redteam.py` | trusted-facts guard: the category must match the letter's CARC → SOP mapping |
 | The first red-team version reported 9/10: one attack had the wrong category, so it was blocked earlier by a different guard than the one it was meant to test | red-team output | fixed the test case so each attack tests one guard |
 | A shell command waited forever on stdin (`cat > file` with no input) | command timeout | stopped the task and reran without it |
 | The tokenizer missed a first or last name used **on its own** ("Coverage for Oscar ended…") | writing the dashboard's sample letters | name parts are now propagated too (capitalised, whole word, skipping generic words like "Test"/"Patient"); test `test_first_or_last_name_alone_is_tokenized` |
 | `llama-3.3-70b-versatile`, the first Groq model chosen, had been retired (404 `model_not_found`) | first real-LLM call (the letter safely fell back to human review) | listed the models the key can use; switched to `openai/gpt-oss-120b` |
 | Two batches run at once hit Groq's free-tier rate limit (429), so 2 of 12 letters went to human review | evaluation of the parallel runs | client retries 429/5xx up to 8 times honouring `retry-after`; runs are done one at a time |
 | `evaluate.py` ignored the configured results folder | second evaluation read the wrong file | it now uses `MF_RESULTS_DIR` like the rest of the code |
+| `run.py --fresh` deleted the whole `data/` folder, which by then also held the API tokens and the audit/signing keys | thinking through what a fresh run does to a signed-in user | `--fresh` now wipes only the vault and uploads, never the keys |
+| The policy simulator re-implemented the trusted-facts guard, so the two copies could drift apart | `ponytail review` of the diff | one shared `trusted_facts_guard()` used by the executor and the simulator |
+| The review form defaulted to the wrong action (the action list hadn't loaded yet) | checking the Review queue in the browser | the cards render only once the actions are loaded |
+| The demo script ran the "naive" mock run after the real run, overwriting the real results | re-reading the script before the recording | the injection demo runs first, on the mock model explicitly |
+| Not an assistant error, but worth showing: the **real model put the patient's DOB into the appeal letter** it drafted | reading DOC-004's work item | nothing to fix – scoped de-tokenization kept it as a `[DATE_OF_BIRTH_…]` token, because `draft_appeal` may not see DOB |
 
-**Total hours spent:** _fill in your own figure, e.g. "≈ X hours including review and recording"_.
+### Total hours spent
+**≈ 4 hours** in total, including design, building with Claude, testing on the real model, reviewing, and the README.

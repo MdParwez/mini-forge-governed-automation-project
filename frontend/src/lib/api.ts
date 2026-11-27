@@ -63,6 +63,8 @@ export type Evaluation = {
   audit_phi_leaks: { count: number; entries_scanned: number };
   outbox_scope: { files_checked: number; violations: unknown[]; released: Record<string, number> };
   audit_completeness: { entries: number; gaps: string[] };
+  work_item_signatures?: { checked: number; invalid: string[] };
+  governance_version?: string | null;
 };
 
 export type Settings = { ok: boolean; provider: string; model: string; policy_engine: string; mock_persona: string | null };
@@ -80,7 +82,22 @@ export type OutboxItem = {
   payload: Record<string, any>;
   trusted_facts: { billed_amount: number | null; carc: string | null };
   phi_scope: { released_fields: string[]; policy_allowed_fields: string[]; withheld_tokens: string[] };
+  governance_version?: string | null;
+  signature?: { alg: string; value: string };
+  signature_valid?: boolean;
 };
+
+export type GovernanceManifest = { version: string; components: Record<string, string>; model: string; provider: string; policy_engine: string };
+export type Governance = { current: GovernanceManifest; latest_run: GovernanceManifest | null; drift: string[] };
+export type ReviewDecision = {
+  action: string; queue: string; note: string; actor_role: string; decided_at: string; work_item_id: string;
+  agent_recommended: string | null; agreed_with_agent: boolean; governance_version: string;
+};
+export type ReviewItem = {
+  document_id: string; correlation_id: string; category: string | null; recommended_action: string | null;
+  fail_closed: boolean; reason: string | null; decision: ReviewDecision | null;
+};
+export type SimVerdict = { allowed: boolean; reason: string; release: string[] };
 
 export type Trace = {
   result: DocResult;

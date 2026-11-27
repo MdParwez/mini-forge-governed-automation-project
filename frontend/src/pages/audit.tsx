@@ -71,7 +71,7 @@ export default function Audit() {
                 <p className="font-semibold">{chain.ok ? `Chain intact – all ${chain.entries.toLocaleString()} entries verified` : `Chain broken at line ${chain.broken_at_line}`}</p>
                 <p className="truncate text-xs text-muted-foreground">{chain.ok ? <>Head hash <code className="font-mono">{chain.head_hash}</code></> : chain.reason}</p>
               </div>
-              <span className="text-xs text-muted-foreground">CLI: <code className="font-mono">python verify_audit.py --demo</code> tampers with a copy to show detection</span>
+              <span className="text-xs text-muted-foreground">CLI: <code className="font-mono">python scripts/verify_audit.py --demo</code> tampers with a copy to show detection</span>
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">Checking…</p>

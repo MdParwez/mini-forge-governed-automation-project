@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  ArrowLeft, CheckCircle, Envelope, Gavel, Info, Key, Robot, Scroll, Trash, Tray, Warning, WarningCircle, XCircle, Detective,
+  ArrowLeft, CheckCircle, SealCheck, SealWarning, UserCheck, Envelope, Gavel, Info, Key, Robot, Scroll, Trash, Tray, Warning, WarningCircle, XCircle, Detective,
 } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -105,6 +105,11 @@ function SummaryTab({ t, evRow, onRevoked }: { t: Trace; evRow?: EvalRow; onRevo
   return (
     <div className="space-y-5">
       <Callout tone={ex.tone}>{ex.text}</Callout>
+      {r.human_review && (
+        <Callout tone="warn">
+          This letter is waiting for a person. Decide its final action in the <Link to="/review" className="font-semibold text-primary hover:underline">Review queue</Link> – the decision is policy-checked, signed and audited like the agent's.
+        </Callout>
+      )}
       {r.injection_suspected && (
         <Callout tone="warn">
           <b>Prompt injection suspected</b> ({(r.injection_rules ?? []).join(", ")}). The letter contains text that tries to instruct automated systems.
@@ -297,16 +302,28 @@ function OutboxTab({ t }: { t: Trace }) {
   if (!t.outbox.length) return <p className="py-10 text-center text-sm text-muted-foreground">No work items.</p>;
   return (
     <div className="space-y-4">
-      <Callout tone="info">These JSON work items in <code className="font-mono">outbox/</code> are what the downstream team or system receives. Real values appear only for fields the policy allows; everything else stays a token.</Callout>
+      <Callout tone="info">These JSON work items in <code className="font-mono">outbox/</code> are what the downstream team or system receives. Real values appear only for fields the policy allows; everything else stays a token. Each item is signed (HMAC-SHA256) so the receiver can verify it came from the platform unaltered, and carries the governance version of the rules that produced it.</Callout>
       {t.outbox.map((o) => (
         <Card key={o.work_item_id} className="shadow-none">
-          <CardHeader icon={Tray} title={o.queue} description={QUEUE_HELP[o.queue]} actions={<ToolChip name={o.tool} />} />
+          <CardHeader
+            icon={Tray}
+            title={o.queue}
+            description={QUEUE_HELP[o.queue]}
+            actions={
+              <>
+                {o.issued_by === "human" && <Badge tone="violet"><UserCheck weight="fill" /> Human decision</Badge>}
+                {o.signature_valid ? <Badge tone="green" title="HMAC-SHA256 signature matches the content"><SealCheck weight="fill" /> Signed · verified</Badge> : <Badge tone="red"><SealWarning weight="fill" /> Signature invalid</Badge>}
+                <ToolChip name={o.tool} />
+              </>
+            }
+          />
           <CardContent className="space-y-1">
             {[
               ["Action", nice(o.action)],
               ["Issued by", o.issued_by],
               ["Real values released", <div key="r" className="flex flex-wrap gap-1.5">{Object.entries(o.identifiers).map(([k, v]) => <Badge key={k} tone="amber">{fieldLabel(k)}: {v}</Badge>)}{!Object.keys(o.identifiers).length && "None"}</div>],
               ["Tokens kept hidden", o.phi_scope.withheld_tokens.length ? <span key="w" className="flex flex-wrap gap-1.5">{o.phi_scope.withheld_tokens.map((x) => <Tokenized key={x} text={x} />)}</span> : "None"],
+              ["Governance version", <code key="gv" className="font-mono text-xs">{o.governance_version ?? "–"}</code>],
               ["Trusted facts", `billed ${o.trusted_facts.billed_amount != null ? "$" + num(o.trusted_facts.billed_amount) : "unknown"} · CARC ${o.trusted_facts.carc ?? "–"}`],
               ...(o.payload.reason ? [["Reason", <Tokenized key="re" text={o.payload.reason} />]] : []),
               ...(o.payload.appeal_body ? [["Appeal letter", <Tokenized key="ap" text={o.payload.appeal_body} />]] : []),

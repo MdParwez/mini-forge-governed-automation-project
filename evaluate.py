@@ -67,6 +67,7 @@ def load_jsonl(path: Path) -> list[dict]:
 
 def evaluate(run_file: Path, labels_file: Path) -> dict:
     from miniforge.audit import verify_chain
+    from miniforge.governance import verify_work_item
     from miniforge.config import get_settings, load_policies_config
     s = get_settings()
     run = json.loads(run_file.read_text(encoding="utf-8"))
@@ -143,6 +144,7 @@ def evaluate(run_file: Path, labels_file: Path) -> dict:
     policies = load_policies_config()
     scope = {r["tool"]: set(r.get("detokenize") or []) for r in policies["rules"] if r.get("effect") == "allow"}
     scope_violations, outbox_checked, released = [], 0, Counter()
+    bad_signatures = []
     for r in run["results"]:
         lab = labels.get(r["document_id"])
         for rel in r.get("outbox_files", []):
@@ -152,6 +154,8 @@ def evaluate(run_file: Path, labels_file: Path) -> dict:
                 continue
             outbox_checked += 1
             rec = json.loads(p.read_text(encoding="utf-8"))
+            if not verify_work_item(rec):
+                bad_signatures.append(rel)
             text = json.dumps(rec, ensure_ascii=False)
             allowed = scope.get(rec["tool"], set())
             for h in scan_for_phi(text, [(r["document_id"], f, v) for f, v in (lab or {}).get("phi", {}).items()]):
@@ -206,6 +210,8 @@ def evaluate(run_file: Path, labels_file: Path) -> dict:
                       "scanner_self_check": {"raw_letters_hits": control_hits, "expected": len(phi_values)},
                       "phi_values_checked": len(phi_values), "details": leaks},
         "audit_phi_leaks": {"count": len(audit_leaks), "entries_scanned": len(audit), "details": audit_leaks},
+        "work_item_signatures": {"checked": outbox_checked, "invalid": bad_signatures},
+        "governance_version": (run.get("governance") or {}).get("version"),
         "outbox_scope": {"files_checked": outbox_checked, "violations": scope_violations,
                          "released": {f"{t}:{f}": c for (t, f), c in sorted(released.items())}},
         "audit_completeness": {"entries": len(audit), "gaps": gaps, "entries_without_correlation_id": missing_corr},
@@ -272,6 +278,10 @@ def print_report(rep: dict) -> None:
     g = rep["audit_completeness"]
     m.add_row("Audit trail", ("[green]complete[/]" if not g["gaps"] else f"[red]{len(g['gaps'])} gaps[/]")
               + f"  ({g['entries']} entries, all tied to correlation IDs)")
+    sig = rep["work_item_signatures"]
+    m.add_row("Work-item signatures", ("[green]all valid[/]" if not sig["invalid"] else f"[red]{len(sig['invalid'])} invalid[/]")
+              + f"  ({sig['checked']} outbox files, HMAC-SHA256)")
+    m.add_row("Governance version", f"{rep['governance_version'] or '-'}  (fingerprint of policy, catalogue, SOPs, prompt, model)")
     ch = rep["audit_chain"]
     m.add_row("Audit hash chain", ("[green]intact[/]" if ch["ok"] else f"[red]BROKEN at line {ch['broken_at_line']}[/]: {ch['reason']}")
               + f"  ({ch['entries']} entries, HMAC-SHA256)")
@@ -368,7 +378,7 @@ def main(argv=None) -> int:
         print_report(rep)
         print(f"\nReports: {display_path(jpath)}  |  {display_path(hpath)}")
     bad = (rep["phi_leaks"]["count"] + rep["audit_phi_leaks"]["count"] + len(rep["outbox_scope"]["violations"])
-           + (0 if rep["audit_chain"]["ok"] else 1))
+           + (0 if rep["audit_chain"]["ok"] else 1) + len(rep["work_item_signatures"]["invalid"]))
     return 1 if bad else 0
 
 

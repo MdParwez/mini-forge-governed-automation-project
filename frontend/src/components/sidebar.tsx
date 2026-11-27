@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
-import { CaretLeft, ChartPieSlice, Envelope, Flask, Gavel, ListChecks, ShieldWarning, type Icon } from "@phosphor-icons/react";
+import { CaretLeft, ChartPieSlice, ClipboardText, Envelope, Flask, Gavel, ListChecks, ShieldWarning, type Icon } from "@phosphor-icons/react";
+import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export const NAV: { to: string; label: string; icon: Icon; hint: string }[] = [
   { to: "/dashboard", label: "Dashboard", icon: ChartPieSlice, hint: "Scorecard and how it works" },
   { to: "/letters", label: "Letters", icon: Envelope, hint: "Every letter, end to end" },
+  { to: "/review", label: "Review queue", icon: ClipboardText, hint: "Letters waiting for a person" },
   { to: "/playground", label: "Playground", icon: Flask, hint: "Send your own letter" },
   { to: "/security", label: "Security tests", icon: ShieldWarning, hint: "Red-team attacks" },
   { to: "/policy", label: "Policy & catalogue", icon: Gavel, hint: "What the platform enforces" },
@@ -16,6 +18,8 @@ const KEY = "mf-sidebar-collapsed";
 
 /** The navy menu down the left, under the header. Collapses to icons (remembered per browser). */
 export function Sidebar() {
+  const { reviews } = useStore();
+  const pending = reviews.filter((r) => !r.decision).length;
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(KEY) === "1";
@@ -53,10 +57,13 @@ export function Sidebar() {
                 >
                   {({ isActive }) => (
                     <>
-                      <I weight={isActive ? "fill" : "regular"} className="size-5 shrink-0" />
+                      <span className="relative shrink-0">
+                        <I weight={isActive ? "fill" : "regular"} className="size-5" />
+                        {to === "/review" && pending > 0 && collapsed && <span className="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-amber-400 text-[10px] font-bold text-amber-950">{pending}</span>}
+                      </span>
                       {!collapsed && (
                         <span className="min-w-0">
-                          <span className="block leading-tight">{label}</span>
+                          <span className="flex items-center gap-2 leading-tight">{label}{to === "/review" && pending > 0 && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-amber-950" aria-label={`${pending} waiting`}>{pending}</span>}</span>
                           <span className={cn("block truncate text-[11.5px] leading-tight font-normal", isActive ? "text-white/80" : "text-sidebar-foreground/55")}>{hint}</span>
                         </span>
                       )}

@@ -10,6 +10,7 @@ export const ACCENTS = {
   playground: { band: "from-emerald-500/15 via-teal-400/10 to-transparent ring-emerald-500/20", tile: "from-emerald-600 to-teal-400 shadow-emerald-500/25", glowA: "bg-emerald-400/25", glowB: "bg-teal-300/20" },
   security: { band: "from-rose-500/14 via-orange-400/8 to-transparent ring-rose-500/20", tile: "from-rose-600 to-orange-400 shadow-rose-500/25", glowA: "bg-rose-400/20", glowB: "bg-orange-300/15" },
   policy: { band: "from-slate-500/12 via-slate-400/5 to-transparent ring-slate-500/20", tile: "from-slate-700 to-slate-500 shadow-slate-500/25", glowA: "bg-slate-400/20", glowB: "bg-slate-300/15" },
+  review: { band: "from-cyan-500/15 via-sky-400/10 to-transparent ring-cyan-500/20", tile: "from-cyan-600 to-sky-400 shadow-cyan-500/25", glowA: "bg-cyan-400/25", glowB: "bg-sky-300/20" },
   audit: { band: "from-amber-500/15 via-orange-400/10 to-transparent ring-amber-500/25", tile: "from-amber-500 to-orange-500 shadow-amber-500/25", glowA: "bg-amber-400/25", glowB: "bg-orange-300/20" },
 } as const;
 export type Accent = keyof typeof ACCENTS;
